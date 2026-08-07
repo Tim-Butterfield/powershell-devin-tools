@@ -65,21 +65,41 @@ path** to `pwsh.exe`.
 
 **This is not advice. A wrong interpreter path silently disables every policy.** Verified
 against Devin Local on 2026-08-07: with the hook pointed at a `pwsh.exe` that does not exist,
-`git commit -m test` **runs**. The hook never starts, and the agent treats a hook that did not
-start as approval. Nothing in this repository can detect that — the code that would report the
-problem is the code that failed to launch.
+`git commit -m test` **runs**. The hook exits 127, Devin logs `Effects evaluator failed for
+hook None` and `Permission decisions for tool exec: auto-decided Some(Allow)`, and the command
+proceeds.
 
-Two consequences worth planning around:
+**This is documented, intended behaviour, not a defect.** Devin's hook contract treats exit
+codes as: `0` success, `2` block, and *anything else* as "error — logged but doesn't block".
+An interpreter that cannot be found produces 127, which lands in the third case. It will not
+be fixed, because it is not broken.
 
-- **Verify after every deployment.** Step 4 of the installation is not a formality; it is the
-  only evidence the hooks are running at all. A machine with a typo in the path looks exactly
-  like a machine with no hooks.
-- **A pinned path is brittle across upgrades.** `C:\Program Files\PowerShell\7\pwsh.exe` stops
-  existing the day PowerShell 8 replaces it, and the guardrail disappears with it — quietly,
-  on a machine that was working yesterday. Re-run the smoke test after any PowerShell upgrade.
-  Using bare `pwsh` instead trades this for a different failure: it depends on `PATH` as the
-  agent's process sees it, which is not always the shell's. Both fail open; only the check
-  tells you which state you are in.
+The consequence is structural: **a hook cannot be the only defence against its own
+non-execution.** Three things follow.
+
+**Keep a deny rule as a backstop.** Devin's permission system is independent of hooks and is
+evaluated deny → ask → allow, with deny checked first. A deny rule therefore still applies
+when a hook never runs. `config.example.json` carries a small one covering the highest-
+consequence writes. It duplicates a fraction of the policy, which is normally worth avoiding
+— but it is *narrowing-only*, the one shape of external control this project already
+sanctions, and it is the only thing that holds when the hook is absent.
+
+Note also that an `Exec(git)` entry in `permissions.allow` is what turns "prompt" into
+"auto-decided Allow" in that log line. Without it, a failed hook would leave shell commands
+prompting in Normal mode rather than running unattended.
+
+**Verify after every deployment.** Installation step 4 is not a formality; it is the only
+evidence the hooks run at all. A machine with a typo in the path is indistinguishable from a
+machine with no hooks.
+
+**A pinned path is brittle across upgrades.** `C:\Program Files\PowerShell\7\pwsh.exe` stops
+existing the day PowerShell 8 replaces it, and the guardrail goes with it — quietly, on a
+machine that worked yesterday. Bare `pwsh` trades this for dependence on `PATH` as the agent's
+process sees it, which is not always the shell's. Both fail open; only the smoke test
+distinguishes them.
+
+**To detect it after the fact**, Devin logs the failure. On macOS and Linux the logs are under
+`~/.local/share/devin/cli/logs/`; search for `Effects evaluator failed`.
 
 ## Layout
 
@@ -210,6 +230,12 @@ give you a working installation on their own.
    install. **Do not reorder the `-Script` list** — see [How a command flows](#how-a-command-flows).
    JSON cannot carry a comment saying so, so the wrapper refuses an unsafe order rather than
    relying on you having read this.
+
+   The example also carries a `permissions.deny` list. **Keep it.** It is a deliberate,
+   narrowing-only backstop: permission rules are evaluated independently of hooks, so those
+   entries still refuse the highest-consequence writes on a machine where the hook never
+   starts. The hooks do the fine-grained work of telling a read from a write; this list only
+   has to survive their absence. See [Why PowerShell 7 only](#why-powershell-7-only).
 3. Copy the contents of `skills/` into the agent's skills directory. For Devin,
    `devin skills paths` prints the locations it loads from; the **global** one is right,
    because a block can happen in any repository. Verify with `devin skills list` — each should

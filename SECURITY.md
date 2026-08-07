@@ -31,17 +31,24 @@ because a path separator behaves differently there.
 
 ## Know this before relying on it
 
-**A hook whose interpreter cannot be found does not fail — it silently does nothing.** Tested
-against Devin Local: with the configured `pwsh.exe` path pointing at a file that does not
-exist, a refused command runs. The agent treats a hook that never started as approval.
+**A hook that cannot start does not block.** Tested against Devin Local: with the configured
+`pwsh.exe` path pointing at a file that does not exist, the hook exits 127, the agent logs
+`Effects evaluator failed` and auto-decides Allow, and a refused command runs.
 
-Nothing here can detect that, because the component that would report it is the one that
-failed to launch. A machine with a typo in its hook path is indistinguishable from a machine
-with no hooks, except by testing: `git commit -m test` must be refused.
+This is the documented contract, not a defect. Devin treats hook exit codes as `0` success,
+`2` block, and anything else as "error — logged but doesn't block". So **these policies cannot
+defend against their own non-execution**, and no change here can alter that.
 
-Re-test after any PowerShell upgrade — a version-pinned path stops existing when the version
-does — and after any agent upgrade, since this is a property of the agent rather than of this
-code.
+What does survive is the permission system, which is evaluated independently of hooks and
+checks deny rules first. `config.example.json` ships a narrowing-only `permissions.deny` list
+for that reason; keep it. It is coarse where the hooks are precise, and that is the point —
+it only has to hold when they are missing.
+
+Detect it by testing (`git commit -m test` must be refused) or after the fact in the agent's
+logs, under `~/.local/share/devin/cli/logs/`, searching for `Effects evaluator failed`.
+
+Re-test after any PowerShell upgrade — a version-pinned interpreter path stops existing when
+that version does — and after any agent upgrade, since the behaviour belongs to the agent.
 
 ## Out of scope
 

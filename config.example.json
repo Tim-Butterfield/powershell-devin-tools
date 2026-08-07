@@ -1,4 +1,19 @@
 {
+  "permissions": {
+    "deny": [
+      "Exec(git commit)",
+      "Exec(git push)",
+      "Exec(git reset)",
+      "Exec(git checkout)",
+      "Exec(git restore)",
+      "Exec(git clean)",
+      "Exec(git stash)",
+      "Exec(hg commit)",
+      "Exec(hg push)",
+      "Exec(hg update)",
+      "Exec(hg revert)"
+    ]
+  },
   "hooks": {
     "PreToolUse": [
       {

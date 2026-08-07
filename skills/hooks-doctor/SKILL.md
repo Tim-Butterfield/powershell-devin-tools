@@ -64,6 +64,16 @@ That makes it the failure that hides every other one, and the reason to check it
 
 If you were called because *nothing is being blocked*, this is almost certainly why.
 
+Two ways to confirm it rather than infer it:
+
+- **The agent's log.** On macOS and Linux, `~/.local/share/devin/cli/logs/`. Search for
+  `Effects evaluator failed` — that line, together with `auto-decided Some(Allow)`, is the
+  signature of a hook that never ran. Exit code 127 means the interpreter was not found.
+- **A `permissions.deny` backstop.** Check whether `config.json` still has one. Permission
+  rules are evaluated independently of hooks, so a deny list is what refuses the worst writes
+  when the hook is absent. If someone has removed it, say so — on a machine whose hook is not
+  running, it is the only thing left.
+
 ## Step 3 — check the rest
 
 **The wrapper exists.** Read the `devin-wrapper.ps1` path from Step 1. If it is not there,
