@@ -50,8 +50,49 @@ Pick the model first:
 For a `Strict` row, constrain positionals. Bare arguments are where write forms hide:
 `git tag <name>` creates, `git branch <name>` creates, `hg branch <name>` sets.
 
+### Selecting the read mode
+
+Where a positional means a filter in a read and a name in a write, declare which options
+select the read: `ModeTokens` lists them, `ModePatterns` covers attached forms like `-n5`, and
+`PositionalMode 'RequireMode'` then admits positionals only after one has been seen.
+
+**Add an option to that list only when the CLI's own documentation says it selects the read
+mode.** Git writes *"Implies `--list`"* on `--contains`, `--no-contains` and `--points-at`,
+and says nothing of the kind for `--sort` or `--format`. Both errors are expensive and they
+point opposite ways:
+
+- Too narrow refuses `git tag --contains HEAD "RELEASE*"`, which is a read — reported from a
+  real session, where the agent correctly argued the policy was wrong.
+- Too wide admits `git tag --sort=x v2.0`, which creates a tag.
+
+Expect the lists to differ between similar commands. `git tag --merged` and
+`git branch --points-at` lack the phrase their siblings carry, so they are excluded where the
+siblings are included. That asymmetry is the documentation being followed, not an oversight —
+do not tidy it.
+
 Write the `Hint` so it follows the subcommand name and reads as a sentence, because it appears
 both standalone and appended to a rejection reason.
+
+## A refusal that ends the turn needs a recovery path
+
+Exit code 2 frequently ends the agent's turn, not just the command. So a refusal has two
+audiences: the agent reading the message, and whoever restarts the session afterwards.
+
+**The message must stand on its own.** Skills are deployed separately from the hooks, on
+machines you do not control, and may simply not be there. So a refusal may not delegate: it
+has to contain enough for an agent with no skills installed to do the right thing. The skill
+carries the longer form — the branches, the edge cases, the things that would bloat a string
+— for machines that have it.
+
+Nor may a message name a path, a filename extension, or a tool location. The hook runs on the
+agent's machine; the repository, its runners and its allowed script locations are somewhere
+else. Where those matter, tell the agent which command reports them — the aikit refusal names
+`aikit repo doctor --json` and its `allowed_script_locations` and `runners` fields rather than
+naming a directory that may not exist there.
+
+Keep the skills honest about what they must *not* do. `aikit-continue` is explicitly barred
+from running `aikit repo init`, because the policy declines to initialize so that the decision
+stays the user's; a skill that did it "helpfully" would quietly undo that.
 
 ## Every refusal names an alternative
 
@@ -91,8 +132,8 @@ a path that can end in "we do not know", make it end in a refusal.
 
 ## Versioning
 
-The deployed artifact is the `.ps1` files themselves, copied onto a machine. Each carries its
-own version and can report it:
+The deployed artifact is the `.ps1` files in `hooks/` plus the skills in `skills/`, copied
+onto a machine. Each policy carries its own version and can report it:
 
 ```powershell
 pwsh -File hooks/enforce-vcs-readonly.ps1 -Version

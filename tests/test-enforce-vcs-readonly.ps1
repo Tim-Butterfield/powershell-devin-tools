@@ -142,6 +142,30 @@ $cases = @(
     New-Case 'git tag --points-at HEAD' 'allow'
     New-Case 'git tag --sort=-creatordate -l' 'allow' 'read option before the mode flag'
     New-Case 'git tag -n5' 'allow' 'attached numeric short option'
+
+    # --- Filters that Git documents as implying --list ----------------------
+    # A pattern following one of these is a filter, not a name: the option has already put
+    # Git in list mode, so the command cannot create anything. Refusing these is the costly
+    # kind of mistake -- a wrongly blocked read makes the agent hunt for a spelling.
+    New-Case 'git tag --contains HEAD "RELEASE*"' 'allow' 'documented: --contains implies --list'
+    New-Case 'git tag --no-contains HEAD "v1.*"' 'allow'
+    New-Case 'git tag --points-at HEAD "v*"' 'allow'
+    New-Case 'git tag -n5 "RELEASE*"' 'allow' '-n<num> implies --list too'
+    New-Case 'git branch --contains HEAD "feature/*"' 'allow'
+    New-Case 'git branch --no-contains HEAD "feature/*"' 'allow'
+    New-Case 'git branch --merged main "topic/*"' 'allow'
+    New-Case 'git branch --no-merged main "topic/*"' 'allow'
+
+    # The adjacent write forms must still be refused. These are the cases that make the
+    # widening safe: options whose documentation does NOT say "implies --list" leave a
+    # trailing positional meaning a name, so it still selects the write form.
+    New-Case 'git tag v2.0' 'block' 'a bare positional is still a tag name'
+    New-Case 'git tag --sort=-creatordate v2.0' 'block' '--sort does not imply --list, so v2.0 is a name'
+    New-Case 'git tag --format="%(refname)" v2.0' 'block'
+    New-Case 'git tag --merged HEAD v2.0' 'block' 'git tag --merged is not documented as implying --list'
+    New-Case 'git branch newbranch' 'block'
+    New-Case 'git branch --sort=-committerdate newbranch' 'block' '--sort does not imply --list'
+    New-Case 'git branch --points-at HEAD newbranch' 'block' 'git branch --points-at is not documented as implying --list'
     New-Case 'git config list' 'allow'
     New-Case 'git config get user.name' 'allow'
     New-Case 'git config --get user.name' 'allow'
@@ -242,6 +266,12 @@ $cases = @(
     New-Case 'git log > out.txt' 'block' 'redirected'
     New-Case 'git $subcommand' 'block' 'dynamic argument cannot be classified'
     New-Case 'git for-each-ref --format=%(refname)' 'block' 'unquoted parentheses would run refname as a command in PowerShell'
+    # The quoted spelling is the working form and must stay available -- refusing both would
+    # make a common Git idiom unreachable rather than merely spelled differently.
+    New-Case 'git for-each-ref --format="%(refname:short)" refs/heads/' 'allow' 'quoted, so PowerShell passes it through'
+    New-Case 'git branch --format="%(refname:short)"' 'allow'
+    New-Case 'git tag --format="%(refname:short)" -l' 'allow'
+    New-Case 'git log --pretty=format:%h%d' 'allow' 'no parentheses, so nothing to quote'
     New-Case 'git log --format=(Get-Content secret.txt)' 'block' 'the injection the parenthesis rule exists to stop'
     New-Case 'powershell -c "git commit -m x"' 'block' 'nested shell hiding a write'
     New-Case 'git frobnicate' 'block' 'unrecognized subcommand fails closed'
@@ -347,6 +377,12 @@ $cases = @(
     New-Case 'git log --out=x.txt' 'block' 'abbreviates --output'
     New-Case 'git log --show-sig' 'block' 'abbreviates --show-signature'
     New-Case 'git log --oneline' 'allow' 'a common read that no denied option abbreviates from'
+    # The denied-prefix rule caught these too, and they are ordinary diff formatting: they
+    # change one character of the markers, write nothing, and run nothing.
+    New-Case 'git diff --output-indicator-new=+' 'allow' 'shares a prefix with --output but is a read'
+    New-Case 'git diff --output-indicator-old=-' 'allow'
+    New-Case 'git diff --output=out.txt' 'block' 'the option the prefix rule is actually for'
+    New-Case 'git diff --output-directory=x' 'block' 'a denied name in its own right, so the exception must not re-admit it'
     New-Case 'git diff --stat' 'allow'
     New-Case 'git log --pretty=oneline' 'allow'
     New-Case 'git log --color' 'allow'

@@ -15,7 +15,9 @@ Classification is table-driven. Each subcommand carries a policy record evaluate
 
 Reads can still execute arbitrary programs through configured helpers, which is a separate hazard from repository mutation. Options such as `--ext-diff`, `--textconv`, `--upload-pack`, `--show-signature`, and `git grep -O` are denied on every subcommand regardless of model. The denylist holds long options only, because short options mean different things per subcommand: `-o` is `--others` to `git ls-files` and `-w` is `--ignore-all-space` to `git diff`, so a global short denylist would reject ordinary reads. Subcommands that need a short option blocked declare it themselves through BlockedShorts.
 
-To widen the policy, add a row rather than a branch. Pick the model first: `Open` if the subcommand has no write form at all, `Strict` if it has both and the read form is distinguishable by options and positionals, `Blocked` if it belongs on the wrong side of the invariant and deserves an explanation. For a `Strict` row, declare each option's arity (`Flags` take none, `ValueOptions` consume the next token or an attached `=value`, and `OptionalValueOptions` accept an attached value but never consume the next token), then constrain positionals, since bare arguments are where write forms usually hide: `git tag <name>` creates, `git branch <name>` creates, `hg branch <name>` sets. Write the `Hint` to follow the subcommand name so it reads as a sentence in both a standalone rejection and one appended to a reason.
+To widen the policy, add a row rather than a branch. Pick the model first: `Open` if the subcommand has no write form at all, `Strict` if it has both and the read form is distinguishable by options and positionals, `Blocked` if it belongs on the wrong side of the invariant and deserves an explanation. For a `Strict` row, declare each option's arity (`Flags` take none, `ValueOptions` consume the next token or an attached `=value`, and `OptionalValueOptions` accept an attached value but never consume the next token), then constrain positionals, since bare arguments are where write forms usually hide: `git tag <name>` creates, `git branch <name>` creates, `hg branch <name>` sets.
+
+Where a positional means one thing in a read and another in a write, say which options select the read: `ModeTokens` lists them, `ModePatterns` covers attached forms such as `-n5`, and `PositionalMode 'RequireMode'` then admits positionals only once one has been seen. Put an option in that list only when the CLI's own documentation says it selects the read mode -- Git writes "Implies --list" for `--contains`, `--no-contains` and `--points-at`, and says nothing of the kind for `--sort` or `--format`. Guessing in either direction is expensive: too narrow refuses `git tag --contains HEAD "RELEASE*"`, which is a read, and too wide admits `git tag --sort=x v2.0`, which creates a tag. Write the `Hint` to follow the subcommand name so it reads as a sentence in both a standalone rejection and one appended to a reason.
 
 Then add cases to test-enforce-vcs-readonly.ps1 covering both the read form being admitted and the adjacent write form still being refused, and run it. A policy change without a test case is how the first-arg gaps in the previous version survived.
 
@@ -47,7 +49,7 @@ $ErrorActionPreference = 'Stop'
 # enforce-vcs-readonly.ps1 -Version` is the only way to tell a current copy from one that
 # still blocks `git branch -a`. Each policy carries its own version because each can be
 # deployed independently of the others.
-$script:PolicyVersion = '1.0.0'
+$script:PolicyVersion = '1.1.0'
 
 if ($Version -and -not $AsModule) {
     Write-Output "enforce-vcs-readonly.ps1 $script:PolicyVersion"
@@ -75,6 +77,7 @@ function New-Policy {
         [string[]]$AttachedPatterns = @(),
         [string[]]$BlockedShorts = @(),
         [string[]]$ModeTokens = @(),
+        [string[]]$ModePatterns = @(),
         [bool]$RequireMode = $false,
         [ValidateSet('Any', 'None', 'RequireMode', 'Allowlist')][string]$PositionalMode = 'Any',
         [string[]]$PositionalAllowlist = @(),
@@ -93,6 +96,7 @@ function New-Policy {
         AttachedPatterns = $AttachedPatterns
         BlockedShorts = $BlockedShorts
         ModeTokens = $ModeTokens
+        ModePatterns = $ModePatterns
         RequireMode = $RequireMode
         PositionalMode = $PositionalMode
         PositionalAllowlist = $PositionalAllowlist
@@ -121,11 +125,26 @@ $script:DeniedOptionPrefixes = @(
     '--exec', '--ext-diff', '--output', '--receive-pack', '--textconv', '--upload-pack'
 )
 
+# Options that begin with a denied prefix but are ordinary read formatting. `git diff
+# --output-indicator-new=+` changes one character of the diff markers; it writes nothing and
+# runs nothing, and refusing it is the expensive kind of mistake. The prefix rule is kept --
+# it still catches unknown variants of the writing options -- and the known-safe collisions
+# are named here instead. Add to this list only with a corpus case showing the option is a
+# read.
+$script:DeniedPrefixExceptions = @(
+    '--output-indicator-new', '--output-indicator-old', '--output-indicator-context'
+)
+
 function Test-DeniedOption {
     param([string]$Name)
 
     if ($Name -in $script:DeniedOptionNames) {
         return $true
+    }
+    # Checked before the prefix rule, never before the exact-name list: an exception must
+    # never be able to re-admit an option that is denied outright.
+    if ($Name -in $script:DeniedPrefixExceptions) {
+        return $false
     }
     foreach ($prefix in $script:DeniedOptionPrefixes) {
         if ($Name.StartsWith($prefix)) {
@@ -184,28 +203,45 @@ New-OpenPolicies $script:GitPolicies @(
 # `git grep -O` opens the results in a pager or editor of the caller's choosing.
 $script:GitPolicies['grep'] = New-Policy -Model 'Open' -BlockedShorts @('-O')
 
-# Bare `git branch` lists. A bare positional creates a branch, so patterns require an
-# explicit --list. `-l` is excluded because it meant --create-reflog in older Git.
+# Bare `git branch` lists. A bare positional creates a branch, so patterns require list mode.
+# `-l` is excluded because it meant --create-reflog in older Git.
+#
+# --contains, --no-contains, --merged and --no-merged count as list mode: Git's own
+# documentation says each "Implies --list", so a pattern following one is a filter and cannot
+# be a branch name. --points-at and --sort are NOT included, because their documentation makes
+# no such statement -- and if they do not switch mode, a trailing positional is a branch name.
+# Each option follows what its own documentation says, rather than what looks consistent.
 $script:GitPolicies['branch'] = New-Policy -Model 'Strict' `
     -Flags @('-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose', '-q', '--quiet',
              '--list', '--show-current', '-i', '--ignore-case', '--color', '--no-color',
              '--column', '--no-column', '--abbrev', '--no-abbrev', '--omit-empty') `
     -ValueOptions @('--contains', '--no-contains', '--points-at', '--sort', '--format') `
     -OptionalValueOptions @('--merged', '--no-merged', '--color', '--column', '--abbrev') `
-    -ModeTokens @('--list') `
+    -ModeTokens @('--list', '--contains', '--no-contains', '--merged', '--no-merged') `
     -PositionalMode 'RequireMode' `
-    -Hint 'lists branches only. Use "git branch", "git branch -a", or "git branch --list <pattern>". Creating, deleting, moving, or retargeting a branch moves a ref that "Undo Changes" cannot restore'
+    -Hint 'lists branches only. Use "git branch", "git branch -a", "git branch --list <pattern>", or a filter such as "git branch --contains <commit> <pattern>". Creating, deleting, moving, or retargeting a branch moves a ref that "Undo Changes" cannot restore'
 
-# Bare `git tag` lists. A bare positional creates a tag, so patterns require -l/--list.
+# Bare `git tag` lists. A bare positional creates a tag, so patterns require list mode.
+#
+# --contains, --no-contains, --points-at and -n<num> each count as list mode: Git's own
+# documentation says every one of them "Implies --list", so a pattern following one is a
+# filter and cannot be a tag name. --merged, --no-merged, --sort and --format are NOT
+# included -- their documentation makes no such statement, and if they do not switch mode
+# then `git tag --sort=x v2.0` creates the tag v2.0.
+#
+# Note this differs from the branch policy above, which includes --merged and excludes
+# --points-at. That asymmetry is not an oversight: it is what each command's documentation
+# says, and the two must not be harmonized toward each other.
 $script:GitPolicies['tag'] = New-Policy -Model 'Strict' `
     -Flags @('-l', '--list', '-i', '--ignore-case', '--color', '--no-color', '--column',
              '--no-column', '--omit-empty') `
     -ValueOptions @('--contains', '--no-contains', '--points-at', '--sort', '--format') `
     -OptionalValueOptions @('--merged', '--no-merged', '--color', '--column') `
     -AttachedPatterns @('^-n\d*$') `
-    -ModeTokens @('-l', '--list') `
+    -ModeTokens @('-l', '--list', '--contains', '--no-contains', '--points-at') `
+    -ModePatterns @('^-n\d*$') `
     -PositionalMode 'RequireMode' `
-    -Hint 'lists tags only. Use "git tag", "git tag -l <pattern>", "git tag --contains <commit>", or "git tag --points-at <object>". Creating or deleting a tag writes a ref'
+    -Hint 'lists tags only. Use "git tag", "git tag -l <pattern>", or a filter such as "git tag --contains <commit> <pattern>". Creating or deleting a tag writes a ref'
 
 # `git config <name> <value>` writes, so the first positional must be a read verb.
 #
@@ -603,6 +639,12 @@ function Test-SubcommandPolicy {
         if ($token -cin $Policy.ModeTokens) {
             $modeSeen = $true
         }
+        foreach ($modePattern in $Policy.ModePatterns) {
+            if ($token -cmatch $modePattern) {
+                $modeSeen = $true
+                break
+            }
+        }
     }
 
     if ($Policy.Model -eq 'Open') {
@@ -703,7 +745,17 @@ function ConvertTo-LiteralArguments {
             $node -is [System.Management.Automation.Language.CommandAst]
         }, $true))
         if ($dynamic.Count -gt 0) {
-            throw 'dynamic command elements are not allowed'
+            # Name the fix. `--format=%(refname:short)` is an everyday Git idiom, and the
+            # quoted spelling is permitted, so a refusal that does not say "quote it" leaves
+            # the agent with a working command it cannot discover.
+            $parenthesised = @($dynamic | Where-Object {
+                $_ -is [System.Management.Automation.Language.ParenExpressionAst] -or
+                $_ -is [System.Management.Automation.Language.SubExpressionAst]
+            })
+            if ($parenthesised.Count -gt 0) {
+                throw "the argument '$($element.Extent.Text)' contains an unquoted parenthesised group, which PowerShell evaluates as a command instead of passing through. Quote the value -- for example --format=""%(refname:short)"" -- and the same command is permitted"
+            }
+            throw "the argument '$($element.Extent.Text)' is built at runtime, so it cannot be checked. Write the value out literally"
         }
 
         # A comma in an argument, as in "blame -L 10,40", parses as an array literal.

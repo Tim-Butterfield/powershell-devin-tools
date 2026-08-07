@@ -35,8 +35,10 @@ because a path separator behaves differently there.
 - Weaknesses in Git, Mercurial, PowerShell, or the agent itself.
 - The absence of sandboxing. `aikit script run` is an audited runner, not a sandbox, and the
   README says so.
-- A refused command that you would have preferred to allow. That is a policy question, not a
-  vulnerability — open a normal issue.
+- A refused command that you would have preferred to allow. That is a policy question rather
+  than a vulnerability — but it is still worth reporting, and the issue template covers it.
+  Reads are meant to be generous, and a wrongly refused one makes an agent hunt for a spelling
+  that gets through. At least one such report has already corrected the policy.
 
 ## Reporting
 

@@ -69,9 +69,13 @@ hooks/
   enforce-aikit.ps1                    policy: routes compound commands through aikit
   enforce-vcs-readonly.ps1             policy: keeps Git and Mercurial read-only
 tests/
-  test-enforce-vcs-readonly.ps1        233-case corpus for the vcs policy
-  test-enforce-aikit.ps1               80-case corpus for the aikit policy
+  test-enforce-vcs-readonly.ps1        256-case corpus for the vcs policy
+  test-enforce-aikit.ps1               95-case corpus for the aikit policy
   test-devin-wrapper.ps1               21-case corpus for the wrapper
+skills/
+  aikit-continue/SKILL.md              resume after a compound-command refusal
+  vcs-continue/SKILL.md                resume after a read-only refusal
+  hooks-doctor/SKILL.md                diagnose a hook that refuses everything
 ```
 
 This mirrors the deployment layout: the agent's `config.json` sits in its configuration
@@ -127,6 +131,39 @@ that gets through.
 block scope — both define `Test-CommandLine`, and dot-sourcing them into a single scope would
 leave only the last one callable, silently retiring the other guardrail.
 
+## Recovery skills
+
+Exit code 2 does more than refuse the command: it commonly **ends the agent's turn**. The
+agent stops mid-task, and someone has to start it again. The refusal message says what to do
+instead, but by then the turn is over and the message may be behind the agent.
+
+`skills/` holds three agent skills that close that gap. Each is a directory containing a
+`SKILL.md`, the format Devin and several other agents read.
+
+| Skill | Invoke after | What it carries |
+| --- | --- | --- |
+| `aikit-continue` | `Blocked compound terminal command` | re-checks state with `aikit repo doctor --json` rather than trusting the refusal, branches on the one resumable outcome out of seven, and takes the script location, runner and output root from that output instead of assuming them |
+| `vcs-continue` | `VCS COMMAND BLOCKED` | routing by intent — learn, undo, or genuinely write — including the two-step restore that replaces `git checkout -- <file>` |
+| `hooks-doctor` | any refusal that means the *install* is broken | what to check when the wrapper is failing closed, using file reads because every `exec` is refused at that point |
+
+**Invoke them bare.** `@aikit-continue` with no arguments means "resume the interrupted work";
+each skill says so explicitly, so no instruction has to be typed after a block.
+
+**They are optional.** The hooks enforce identically without them, and every refusal message
+is written to stand alone — an agent on a machine with no skills installed still gets a
+complete instruction. The skills exist because a message that stands alone cannot also carry
+seven branches. Nothing in `hooks/` depends on anything in `skills/` being present, and
+neither assumes a particular path on the machine it lands on.
+
+Two things they deliberately refuse to do, because both would defeat a decision made on
+purpose: `aikit-continue` never runs `aikit repo init` (the policy declines to initialize so
+that creating aikit state stays the user's choice), and `hooks-doctor` never edits
+`config.json` or disables a hook to get work moving.
+
+They are versioned and reviewed with the policies whose messages they respond to, which is why
+they live here rather than in a separate store — a recovery procedure that drifts from the
+refusal it answers is worse than none.
+
 ## Installation
 
 The agent's configuration directory ends up looking like this — `config.json` in the parent,
@@ -141,6 +178,10 @@ scripts in `hooks`:
     enforce-vcs-readonly.ps1
 ```
 
+The hooks are what enforce. The skills in step 3 help an agent recover after a refusal ends
+its turn, and are worth deploying — but they are an aid, not a dependency. Steps 1, 2 and 4
+give you a working installation on their own.
+
 1. Copy the contents of `hooks/` into a `hooks` folder beside your agent's `config.json`. The
    wrapper resolves policies relative to its own location, so all three must sit together.
 2. Merge `config.example.json` into that `config.json`, replacing `<PATH-TO-HOOKS-DIRECTORY>`
@@ -148,7 +189,11 @@ scripts in `hooks`:
    install. **Do not reorder the `-Script` list** — see [How a command flows](#how-a-command-flows).
    JSON cannot carry a comment saying so, so the wrapper refuses an unsafe order rather than
    relying on you having read this.
-3. Restart the agent and confirm a write is refused — `git commit -m test` should block with
+3. Copy the contents of `skills/` into the agent's skills directory. For Devin,
+   `devin skills paths` prints the locations it loads from; the **global** one is right,
+   because a block can happen in any repository. Verify with `devin skills list` — each should
+   appear as `[user,model]`.
+4. Restart the agent and confirm a write is refused — `git commit -m test` should block with
    the policy's own message.
 
 Keep the hooks on local disk rather than a synced or network folder. A hook that cannot be
@@ -180,7 +225,7 @@ Local expects a `{decision, reason}` object on stdout, so it still needs the wra
 
 ## Testing
 
-Three corpora, 334 cases, about half a minute all together:
+Three corpora, 372 cases, about half a minute all together:
 
 ```
 pwsh -NoProfile -File tests/test-enforce-vcs-readonly.ps1
@@ -224,6 +269,17 @@ Recorded so they don't get relitigated. The reasoning is in each script's own he
 - **Reads are deliberately generous.** A wrongly blocked read costs competence and makes the
   agent thrash; a read cannot create repair work. Subcommands with no write form use the
   `Open` model and accept any option except the external-program denylist.
+- **List mode follows each command's own documentation.** `git tag --contains <commit>
+  <pattern>` is a read: Git documents `--contains` as *"Implies `--list`"*, so the pattern is
+  a filter and cannot be a tag name. Options carrying that phrase count as selecting the read
+  mode. Options without it do not — `--sort` and `--format` say nothing of the kind, so
+  `git tag --sort=x v2.0` still names a tag and is refused. The resulting lists differ between
+  `tag` and `branch`, because their documentation differs: `git tag --merged` and
+  `git branch --points-at` lack the phrase their siblings have. Do not harmonize them.
+- **A parenthesised argument must be quoted.** `--format=%(refname:short)` is refused
+  unquoted, because PowerShell parses it as a subexpression and would run `refname` as a
+  command — the command would not do what was intended even if permitted. The quoted form
+  `--format="%(refname:short)"` is permitted, and the refusal says so.
 - **The denylist holds long options only.** Short options mean different things per
   subcommand: `-o` is `--others` to `git ls-files`, `-w` is `--ignore-all-space` to
   `git diff`. Subcommands needing a short option blocked declare it via `BlockedShorts`.
@@ -253,7 +309,7 @@ Stated plainly so nobody over-trusts these.
 
 ## Outstanding
 
-1. **Nothing here has run against a live agent.** All 334 cases pass on macOS under
+1. **Nothing here has run against a live agent.** All 372 cases pass on macOS under
    `pwsh 7.6.4`, which covers classification, doctor handling, policy ordering, scope
    isolation, and the decision object's shape. What it cannot cover is whether Devin honours
    the `{decision, reason}` object as expected. Verify on a real install before trusting it.

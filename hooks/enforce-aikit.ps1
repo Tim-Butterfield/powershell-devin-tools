@@ -23,7 +23,7 @@ A hook JSON object on standard input. Devin Local sends `tool_input.command`; th
 No standard output on success. A blocked command writes recovery instructions or setup guidance to standard error, which devin-wrapper.ps1 turns into the JSON decision the agent reads.
 
 .NOTES
-Exit code 0 allows the command to proceed. Exit code 2 blocks it and may end the current agent turn. This hook cannot rewrite the command or automatically continue the turn; invoke `@aikit-command` in the next turn when recovery is needed. `aikit script run` is an audited runner, not a security sandbox.
+Exit code 0 allows the command to proceed. Exit code 2 blocks it and may end the current agent turn. This hook cannot rewrite the command or automatically continue the turn; invoke `@aikit-continue` in the next turn when recovery is needed -- with no arguments, which the skill reads as "resume the interrupted work". `aikit script run` is an audited runner, not a security sandbox.
 
 Requires PowerShell 7. The policy decides by parsing, and Windows PowerShell 5.1 parses `&&` and `||` as errors where 7 parses them as pipeline chains.
 
@@ -40,7 +40,7 @@ $ErrorActionPreference = 'Stop'
 
 # Deployed by being copied, so the file has to be able to say what it is. See the note in
 # enforce-vcs-readonly.ps1; each policy versions itself because each deploys independently.
-$script:PolicyVersion = '1.0.0'
+$script:PolicyVersion = '1.1.0'
 
 if ($Version -and -not $AsModule) {
     Write-Output "enforce-aikit.ps1 $script:PolicyVersion"
@@ -150,6 +150,26 @@ $script:ExecutionCmdlets = @(
 $script:InlineInterpreters = @(
     'python', 'python3', 'py', 'node', 'nodejs', 'deno', 'bun', 'ruby', 'perl', 'php',
     'osascript', 'groovy', 'scala'
+)
+
+# Programs whose whole purpose is to run another program.
+#
+# Every check below resolves the FIRST command name, so one of these in front points all of
+# them at the wrong thing: `env bash -c "a; b"` resolved to `env`, saw no shell and no
+# operator, and passed as simple. One word defeated the entire AST-based detection.
+#
+# There is no attempt to look past the launcher at what it wraps -- that is another spelling
+# game, and this policy has lost that game twice. A launcher means the real command is not the
+# one being classified, which is reason enough to route it.
+#
+# The package runners are here rather than with the interpreters because `npx <package>` is
+# not "an interpreter given a script": it fetches code chosen at run time and executes it, so
+# the single-positional exemption that suits `python script.py` would be exactly wrong.
+$script:CommandLaunchers = @(
+    'env', 'nohup', 'xargs', 'timeout', 'nice', 'ionice', 'stdbuf', 'unbuffer', 'setsid',
+    'flock', 'time', 'command', 'exec', 'watch', 'script', 'chroot', 'sudo', 'doas',
+    'runuser', 'su', 'start', 'open',
+    'npx', 'pnpx', 'bunx', 'uvx', 'pipx'
 )
 
 # The VALUE of everything after the command name, not its source text.
@@ -311,6 +331,19 @@ function Get-CommandShapeReason {
         $reasonParts.Add('compound PowerShell syntax')
     }
 
+    # PowerShell 7 represents a trailing & as a property of the pipeline, not as a separate
+    # statement or an operator token -- so `npm install &` satisfied every check above and
+    # classified as simple. A backgrounded command detaches: its output is never captured and
+    # the work escapes the audit entirely, which is the opposite of routing it through a runner.
+    foreach ($statement in $topLevelStatements) {
+        if ($statement -is [System.Management.Automation.Language.PipelineAst] -and
+            $statement.PSObject.Properties['Background'] -and
+            $statement.Background) {
+            $reasonParts.Add('background operator')
+            break
+        }
+    }
+
     # Resolved from the AST rather than matched in text. Text matching could not keep up:
     # -c abbreviates -Command, shells accept their own options before it, and the executable
     # may be quoted or path-qualified. Any invocation of another shell is refused whatever
@@ -326,6 +359,9 @@ function Get-CommandShapeReason {
         }
         if ($leaf -in $script:ExecutionCmdlets) {
             $reasonParts.Add('command-executing cmdlet')
+        }
+        if ($leaf -in $script:CommandLaunchers) {
+            $reasonParts.Add('command launcher')
         }
         if ($leaf -in $script:InlineInterpreters) {
             $arguments = @(Get-CommandArgumentTexts $commandAst)
@@ -382,8 +418,12 @@ function Get-AikitClassification {
         }
 
         if ([bool](Get-DoctorField $doctor 'ready' $false)) {
-            $scriptPath = Join-Path (Join-Path $root '.aikit') (Join-Path 'temp' 'cascade-command.ps1')
-            return New-Classification $false "USE AIKIT NOW. Continue this turn; do not stop or ask the user to say continue. From root '$root', reuse '$scriptPath'. First write the blocked operations into that script. Then run 'aikit script check .aikit/temp/cascade-command.ps1 --json'. If accepted, run 'aikit script run .aikit/temp/cascade-command.ps1 --json', read its output, and resume the original task. Do not retry the raw command. Only use the lowest available cascade-command-N.ps1 for overlapping execution; never create descriptive, timestamped, hashed, or task-specific names. The raw command was blocked because it used $ShapeReason."
+            # The write location and script language come from `aikit repo doctor --json`
+            # (allowed_script_locations, runners) rather than being named here: a repository
+            # may allow a different location, and the machine running the script may have no
+            # PowerShell. Naming a path here would contradict the aikit-continue skill, which
+            # reads them from doctor.
+            return New-Classification $false "USE AIKIT NOW. Continue this turn; do not stop or ask the user to say continue. Working from root '$root', reuse the helper script named cascade-command in the first location 'aikit repo doctor --json' reports under allowed_script_locations, with the extension matching an available runner it reports. First write the blocked operations into that script, then run 'aikit script check <script> --json', and if accepted 'aikit script run <script> --json'. Read the captured output the envelope names, then resume the original task. Do not retry the raw command. Only use the lowest available cascade-command-N for overlapping execution; never create descriptive, timestamped, hashed, or task-specific names. The raw command was blocked because it used $ShapeReason."
         }
 
         $needsInitialization = -not [bool](Get-DoctorField $doctor 'aikit_dir_exists' $false) -or

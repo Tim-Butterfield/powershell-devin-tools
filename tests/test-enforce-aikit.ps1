@@ -174,6 +174,30 @@ $shapeCases = @(
     New-ShapeCase 'Microsoft.PowerShell.Utility\Invoke-Expression "npm install; dotnet build"' 'compound' 'the module qualifier uses a backslash, which GetFileName ignores off Windows'
     New-ShapeCase 'Microsoft.PowerShell.Management\Start-Process cmd' 'compound' 'same qualifier, different cmdlet'
 
+    # --- Launchers in front of everything else ------------------------------
+    # Each check resolves the FIRST command name, so one launcher pointed all of them at the
+    # wrong word: these all classified as simple until the launcher list existed.
+    New-ShapeCase 'env bash -c "npm install; dotnet build"' 'compound' 'env hid the shell entirely'
+    New-ShapeCase 'nohup bash -c "rm -rf build"' 'compound'
+    New-ShapeCase 'xargs sh -c "whoami"' 'compound'
+    New-ShapeCase 'timeout 5 pwsh -c "dir"' 'compound' 'a launcher taking its own argument first'
+    New-ShapeCase 'nice python -c "import os"' 'compound' 'hides an interpreter rather than a shell'
+    New-ShapeCase '/usr/bin/env pwsh -c "dir"' 'compound' 'path-qualified launcher'
+
+    # --- Package runners fetch and execute code chosen at run time ----------
+    New-ShapeCase 'npx some-package' 'compound' 'not "an interpreter given a script"; it fetches and runs'
+    New-ShapeCase 'npx -y cowsay hello' 'compound'
+    New-ShapeCase 'uvx ruff check' 'compound'
+    New-ShapeCase 'bunx vite build' 'compound'
+    New-ShapeCase 'pipx run black .' 'compound'
+
+    # --- The background operator --------------------------------------------
+    # PowerShell 7 makes a trailing & a property of the pipeline, not a token or a separate
+    # statement, so every other check passed it.
+    New-ShapeCase 'npm install &' 'compound' 'detaches, so the work escapes the audit'
+    New-ShapeCase 'dotnet build &' 'compound'
+    New-ShapeCase 'npm install' 'simple' 'the same command without the operator is untouched'
+
     # --- Multiline ----------------------------------------------------------
     New-ShapeCase "git status`ngit log" 'compound' 'newline separates statements just as a semicolon does'
 )
@@ -233,7 +257,8 @@ function New-DoctorCase {
 
 $doctorCases = @(
     New-DoctorCase 'ready root routes to aikit' 0 $readyReport 'USE AIKIT NOW' 'the instruction must lead, so the agent acts rather than stopping'
-    New-DoctorCase 'ready root names the helper script' 0 $readyReport 'cascade-command.ps1' 'the name is deliberately stable across agents'
+    New-DoctorCase 'ready root names the helper script' 0 $readyReport 'cascade-command' 'the stem is deliberately stable across agents; the extension is not named here because it depends on the runners doctor reports on that machine'
+    New-DoctorCase 'ready root defers the location to doctor' 0 $readyReport 'allowed_script_locations' 'the message must not hardcode a path -- another machine may allow a different one'
     New-DoctorCase 'ready root carries the shape reason' 0 $readyReport 'shell operators' 'the agent is told why the raw command was refused'
     New-DoctorCase 'uninitialized repo asks for repo init' 0 $uninitializedReport 'aikit repo init' 'the hook never initializes on its own'
     New-DoctorCase 'uninitialized folder asks for folder init' 0 $uninitializedFolderReport 'aikit folder init' 'vcs none takes the folder form'
