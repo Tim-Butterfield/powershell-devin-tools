@@ -29,6 +29,20 @@ theoretical.
 Platform-specific bypasses count. Several past findings only reproduced on macOS or Linux
 because a path separator behaves differently there.
 
+## Know this before relying on it
+
+**A hook whose interpreter cannot be found does not fail — it silently does nothing.** Tested
+against Devin Local: with the configured `pwsh.exe` path pointing at a file that does not
+exist, a refused command runs. The agent treats a hook that never started as approval.
+
+Nothing here can detect that, because the component that would report it is the one that
+failed to launch. A machine with a typo in its hook path is indistinguishable from a machine
+with no hooks, except by testing: `git commit -m test` must be refused.
+
+Re-test after any PowerShell upgrade — a version-pinned path stops existing when the version
+does — and after any agent upgrade, since this is a property of the agent rather than of this
+code.
+
 ## Out of scope
 
 - "An attacker who can already run arbitrary commands can defeat it." Yes — see above.

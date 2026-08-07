@@ -7,6 +7,10 @@
 > these policies decide by parsing. Install with `winget install Microsoft.PowerShell` on
 > Windows or `brew install powershell` on macOS, and register the hooks with an absolute
 > path to `pwsh.exe`.
+>
+> **Then check that they run.** A hook whose interpreter cannot be found does not fail — it
+> silently does nothing, and the agent proceeds unguarded. `git commit -m test` must be
+> refused. See [Installation](#installation) step 4.
 
 PreToolUse policy hooks that vet every terminal command an AI coding agent proposes, before
 it runs. Written for Devin Local and the Cascade agent it replaced.
@@ -57,8 +61,25 @@ cases in `tests/test-enforce-vcs-readonly.ps1` and the shell-operator cases in
 `tests/test-enforce-aikit.ps1`.
 
 Because `pwsh` is not present by default on Windows, register the hooks with an **absolute
-path** to `pwsh.exe`. A hook whose interpreter cannot be found does not run, and an agent
-that treats a failed hook as success loses the guardrail with no signal that it is gone.
+path** to `pwsh.exe`.
+
+**This is not advice. A wrong interpreter path silently disables every policy.** Verified
+against Devin Local on 2026-08-07: with the hook pointed at a `pwsh.exe` that does not exist,
+`git commit -m test` **runs**. The hook never starts, and the agent treats a hook that did not
+start as approval. Nothing in this repository can detect that — the code that would report the
+problem is the code that failed to launch.
+
+Two consequences worth planning around:
+
+- **Verify after every deployment.** Step 4 of the installation is not a formality; it is the
+  only evidence the hooks are running at all. A machine with a typo in the path looks exactly
+  like a machine with no hooks.
+- **A pinned path is brittle across upgrades.** `C:\Program Files\PowerShell\7\pwsh.exe` stops
+  existing the day PowerShell 8 replaces it, and the guardrail disappears with it — quietly,
+  on a machine that was working yesterday. Re-run the smoke test after any PowerShell upgrade.
+  Using bare `pwsh` instead trades this for a different failure: it depends on `PATH` as the
+  agent's process sees it, which is not always the shell's. Both fail open; only the check
+  tells you which state you are in.
 
 ## Layout
 
@@ -193,8 +214,13 @@ give you a working installation on their own.
    `devin skills paths` prints the locations it loads from; the **global** one is right,
    because a block can happen in any repository. Verify with `devin skills list` — each should
    appear as `[user,model]`.
-4. Restart the agent and confirm a write is refused — `git commit -m test` should block with
+4. Restart the agent and confirm a write is refused — `git commit -m test` **must** block with
    the policy's own message.
+
+   Do not skip this. A hook whose interpreter path is wrong does not error: it never starts,
+   and the agent proceeds as though it approved. A machine with a typo in step 2 is
+   indistinguishable from a machine with no hooks at all, and this command is the only thing
+   that tells them apart. Re-run it after any PowerShell or agent upgrade.
 
 Keep the hooks on local disk rather than a synced or network folder. A hook that cannot be
 read is a hook that does not run.
@@ -309,17 +335,27 @@ Stated plainly so nobody over-trusts these.
 
 ## Outstanding
 
-1. **Nothing here has run against a live agent.** All 372 cases pass on macOS under
-   `pwsh 7.6.4`, which covers classification, doctor handling, policy ordering, scope
-   isolation, and the decision object's shape. What it cannot cover is whether Devin honours
-   the `{decision, reason}` object as expected. Verify on a real install before trusting it.
+1. **The decision protocol is confirmed against a live install.** Devin Local consumes the
+   `{decision, reason}` object and surfaces the reason to the agent, so the refusal wording
+   reaches the thing it is written for. All 372 cases pass on macOS under `pwsh 7.6.4`,
+   covering classification, doctor handling, policy ordering and scope isolation, and CI runs
+   the same on Windows.
 
-2. **Test what the agent does when a hook cannot start.** Now that `pwsh` is a dependency that
-   can be absent, point the config at a nonexistent interpreter and see whether a write is
-   still refused. If the agent treats a failed hook as success, the guardrail disappears
-   exactly when a machine is newly set up — and the absolute-path requirement becomes
-   mandatory rather than advisory. The policies fail closed; whether the *agent* does is
-   unknown.
+   What that does *not* establish is behaviour under a broken installation, which is item 2 —
+   nor that any particular machine is running a current copy. Check with
+   `pwsh -File <hooks>/enforce-vcs-readonly.ps1 -Version`.
+
+2. **A hook that cannot start fails open, and that cannot be fixed here.** Tested on Devin
+   Local: point the config at a nonexistent `pwsh.exe` and `git commit -m test` runs. Every
+   policy in this repository fails closed; the layer above them does not.
+
+   There is no code change that addresses this — the component that would report the failure
+   is the one that failed to start. What can be done is procedural, and is: the absolute path
+   is documented as mandatory, the post-install smoke test is documented as the only proof the
+   hooks are live, and `hooks-doctor` checks the interpreter path before anything else.
+
+   Worth re-testing after a Devin upgrade. It is a property of the agent, not of this code, so
+   it can change without anything here changing.
 
 3. **Optional, if `git checkout -- <file>` being blocked proves annoying in practice.** The
    safe way to restore it is not to widen the policy but to capture a pre-image: copy the

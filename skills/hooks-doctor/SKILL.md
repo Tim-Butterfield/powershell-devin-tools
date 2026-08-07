@@ -45,7 +45,26 @@ extract:
 - the path to `devin-wrapper.ps1`
 - the value of `-Script`
 
-## Step 2 — check each piece
+## Step 2 — check the interpreter path first
+
+**Check this before anything else, and check it even when nothing appears wrong.**
+
+A hook whose interpreter cannot be found does not fail loudly. It never starts, and the agent
+treats a hook that did not start as approval — verified against Devin Local. So a wrong
+interpreter path does not produce the refusals this skill is usually called about; it produces
+**no refusals at all**, which looks exactly like a machine with no hooks configured.
+
+That makes it the failure that hides every other one, and the reason to check it first:
+
+- Does the file at the interpreter path in `config.json` exist?
+- Is it `pwsh.exe`, not `powershell.exe`? Windows PowerShell 5.1 is not supported.
+- If the path is version-pinned, such as `...\PowerShell\7\pwsh.exe`, does that version still
+  exist? A PowerShell upgrade that removes the old directory disables the hooks silently, on a
+  machine that worked the day before.
+
+If you were called because *nothing is being blocked*, this is almost certainly why.
+
+## Step 3 — check the rest
 
 **The wrapper exists.** Read the `devin-wrapper.ps1` path from Step 1. If it is not there,
 that is the fault — the hooks directory is missing or `config.json` points at the wrong place.
@@ -59,16 +78,10 @@ through a runner the VCS policy does not inspect, so evaluating it first hands t
 documented way around the read-only guarantee. The wrapper refuses to run in the wrong order
 rather than let that happen silently.
 
-**The interpreter path resolves.** `pwsh` is not present by default on Windows, which is why
-the hook should name an absolute path such as
-`C:\Program Files\PowerShell\7\pwsh.exe`. Check that file exists. A hook whose interpreter
-cannot be found does not run at all.
+(The interpreter path and PowerShell edition were checked in Step 2, because a fault there
+suppresses every symptom the rest of this list looks for.)
 
-**PowerShell 7, not 5.1.** If the command line says `powershell` rather than `pwsh`, that is
-Windows PowerShell 5.1 and it is not supported — these policies decide by parsing, and 5.1
-parses `&&` and `||` differently.
-
-## Step 3 — report the versions
+## Step 4 — report the versions
 
 If exec is working, each file reports itself:
 
@@ -85,7 +98,7 @@ Report all three. They are versioned separately because they deploy separately, 
 is meaningful — it usually means a partial copy, where one file was updated and the others
 were not.
 
-## Step 4 — say what to fix, and stop
+## Step 5 — say what to fix, and stop
 
 Report one specific thing: the file that is missing, the path that is wrong, the order that
 needs swapping. Quote the line from `config.json` and give the corrected line.
