@@ -1,0 +1,56 @@
+name: tests
+
+# These policies decide by parsing, and the whole suite has so far only ever run on macOS.
+# Windows is where they actually deploy, so windows-latest is the run that matters; the other
+# two catch anything that depends on a path separator or a filesystem behaviour rather than
+# on PowerShell itself.
+#
+# aikit is deliberately NOT installed here. The aikit policy's corpus drives its doctor
+# branches from captured fixtures, and the handful of cases that spawn a real process are
+# written to hold whether aikit answers, is missing, or fails -- so a green run without it
+# is a real result, not a skipped one.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  corpora:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Report the host PowerShell
+        shell: pwsh
+        run: |
+          $PSVersionTable | Format-List | Out-String | Write-Host
+          if ($PSVersionTable.PSEdition -ne 'Core') {
+              throw "These policies require PowerShell 7; this host is $($PSVersionTable.PSEdition) $($PSVersionTable.PSVersion)."
+          }
+
+      - name: VCS read-only policy
+        shell: pwsh
+        run: ./tests/test-enforce-vcs-readonly.ps1 -Quiet
+
+      - name: aikit routing policy
+        shell: pwsh
+        run: ./tests/test-enforce-aikit.ps1 -Quiet
+
+      - name: wrapper
+        shell: pwsh
+        run: ./tests/test-devin-wrapper.ps1 -Quiet
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-${{ matrix.os }}
+          path: tmp/*-policy-test-results.log
+          if-no-files-found: ignore

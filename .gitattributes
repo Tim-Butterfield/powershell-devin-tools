@@ -1,0 +1,16 @@
+# These files are edited on both macOS and Windows. Without normalization the first commit
+# from the other platform rewrites every line, which buries real changes in whitespace churn
+# and makes `git blame` useless on a security-relevant file.
+#
+# LF in the repository, LF in the working tree. PowerShell 7 reads LF happily on Windows, so
+# there is no reason to store CRLF and every reason not to.
+* text=auto eol=lf
+
+# Belt and braces for the file types actually in the repo, so a future .gitattributes edit
+# cannot quietly drop them from normalization.
+*.ps1        text eol=lf
+*.md         text eol=lf
+*.json       text eol=lf
+*.yml        text eol=lf
+*.gitignore  text eol=lf
+LICENSE      text eol=lf

@@ -1,0 +1,300 @@
+# powershell-devin-tools
+
+[![tests](https://github.com/Tim-Butterfield/powershell-devin-tools/actions/workflows/tests.yml/badge.svg)](https://github.com/Tim-Butterfield/powershell-devin-tools/actions/workflows/tests.yml)
+
+> **Requires PowerShell 7 (`pwsh`).** The `powershell.exe` that ships with Windows is
+> Windows PowerShell 5.1 and **will not work** — it parses `&&` and `||` differently, and
+> these policies decide by parsing. Install with `winget install Microsoft.PowerShell` on
+> Windows or `brew install powershell` on macOS, and register the hooks with an absolute
+> path to `pwsh.exe`.
+
+PreToolUse policy hooks that vet every terminal command an AI coding agent proposes, before
+it runs. Written for Devin Local and the Cascade agent it replaced.
+
+Two policies ship here. One keeps Git and Mercurial **read-only**, so an unwanted agent
+change is always a plain "Undo Changes" on the affected file and never a repository repair.
+The other refuses **compound commands**, routing them through an audited script runner
+instead of letting the agent assemble shell pipelines inline.
+
+**They are independent.** The VCS policy has no dependencies beyond PowerShell 7 and can be
+deployed on its own — see [Deploying only the VCS policy](#deploying-only-the-vcs-policy).
+The aikit policy is the one that needs [aikit](https://github.com/Tim-Butterfield/aikit)
+installed.
+
+## Requirements
+
+**PowerShell 7 on every machine that runs or tests these hooks.** Windows PowerShell 5.1 is
+not supported — see [Why PowerShell 7 only](#why-powershell-7-only).
+
+| Platform | Install |
+| --- | --- |
+| Windows | `winget install Microsoft.PowerShell` |
+| macOS | `brew install powershell` |
+| Linux | [Microsoft's install guide](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-linux) |
+
+The policies parse command lines with the PowerShell language parser, so they are meaningful
+wherever the agent's shell is PowerShell, and misleading where it is bash or zsh. Installing
+`pwsh` on macOS lets you run the test corpus there; it does not make the hooks useful for an
+agent whose shell is zsh.
+
+`enforce-aikit.ps1` additionally requires [aikit](https://github.com/Tim-Butterfield/aikit)
+on `PATH`; it calls `aikit repo doctor --json` to locate the workflow root. If aikit is
+absent the policy fails closed, refusing compound commands with a message naming the
+discovery failure. `enforce-vcs-readonly.ps1` has no such dependency and can be deployed
+alone.
+
+## Why PowerShell 7 only
+
+Windows PowerShell 5.1 and PowerShell 7 do not parse identically, and these policies are
+parse-based. `&&` and `||` are parse *errors* under 5.1 and valid `PipelineChainAst` nodes
+under 7. Supporting both editions would mean every policy decision has two derivations and
+the corpus has to certify both. Targeting 7 alone keeps one grammar — and makes a corpus run
+on any platform authoritative for production, including a machine that cannot host the hooks
+at all.
+
+Both policies key on those operators, and both corpora cover them: see the "Command shape"
+cases in `tests/test-enforce-vcs-readonly.ps1` and the shell-operator cases in
+`tests/test-enforce-aikit.ps1`.
+
+Because `pwsh` is not present by default on Windows, register the hooks with an **absolute
+path** to `pwsh.exe`. A hook whose interpreter cannot be found does not run, and an agent
+that treats a failed hook as success loses the guardrail with no signal that it is gone.
+
+## Layout
+
+```
+config.example.json                    template for the agent's config.json
+hooks/
+  devin-wrapper.ps1                    protocol adapter between Devin Local and the policies
+  enforce-aikit.ps1                    policy: routes compound commands through aikit
+  enforce-vcs-readonly.ps1             policy: keeps Git and Mercurial read-only
+tests/
+  test-enforce-vcs-readonly.ps1        233-case corpus for the vcs policy
+  test-enforce-aikit.ps1               80-case corpus for the aikit policy
+  test-devin-wrapper.ps1               21-case corpus for the wrapper
+```
+
+This mirrors the deployment layout: the agent's `config.json` sits in its configuration
+directory, and the hook scripts sit in a `hooks` subfolder beneath it.
+
+## Agent support
+
+The design separates policy from adapter, but the adapters that exist today are narrow.
+
+| | Payload shapes accepted | Runs without the wrapper |
+| --- | --- | --- |
+| `enforce-vcs-readonly.ps1` | `tool_input.command` and `tool_info.command_line` | yes |
+| `enforce-aikit.ps1` | `tool_input.command` and `tool_info.command_line` | yes |
+| `devin-wrapper.ps1` | Devin Local (`tool_name: exec`) and Cascade | n/a |
+
+Adding an agent means writing a wrapper, not modifying the policies. Note that accepting an
+agent's *input* shape is not sufficient on its own — Devin Local expects a `{decision,
+reason}` object on stdout, while the policies answer with an exit code, and bridging that is
+the wrapper's other half.
+
+## How a command flows
+
+The agent issues a tool call. The single registered `PreToolUse` entry starts
+`devin-wrapper.ps1`, which reads the payload, dot-sources each named policy with `-AsModule`,
+and calls `Test-CommandLine` in-process. Policies are evaluated in the order given and the
+first block wins.
+
+**Order matters, and `enforce-vcs-readonly.ps1` must come first.** The aikit policy answers a
+compound command by telling the agent to rewrite it into a script and run it through
+`aikit script run` — which the VCS policy declares out of scope. Evaluating aikit first
+therefore hands the agent a documented route around the read-only invariant:
+`git status && git commit -m x` would be met with instructions that end in the commit being
+made. With the VCS policy first, a compound command carrying a write is refused outright and
+never receives routing guidance, while a compound command with no VCS content still falls
+through to aikit as intended. Both behaviours are pinned by cases in the wrapper corpus.
+
+A block becomes `{ decision: 'block', reason: ... }` on stdout, carrying the policy's own
+wording so the agent reads the specific refusal rather than a generic one. `git commit -m x`
+produces:
+
+> VCS COMMAND BLOCKED. git commit moves HEAD. The change becomes the baseline, so "Undo
+> Changes" would show nothing to undo. This hook keeps Git and Mercurial read-only so an
+> unwanted change is always a plain 'Undo Changes' on the affected file. Do not retry a
+> variant; use the read form named above, or ask the user to run the write command themselves
+> if the repository change is intentional.
+
+Three things are deliberate there. It says what the command would have done to the invariant,
+not merely that it was refused. It names the alternative, or says there isn't one. And it
+tells the agent not to try variants — without that, a refusal becomes a search for a spelling
+that gets through.
+
+**This costs one PowerShell start per command.** Each policy is loaded inside its own script
+block scope — both define `Test-CommandLine`, and dot-sourcing them into a single scope would
+leave only the last one callable, silently retiring the other guardrail.
+
+## Installation
+
+The agent's configuration directory ends up looking like this — `config.json` in the parent,
+scripts in `hooks`:
+
+```
+%APPDATA%\devin\
+  config.json                          merged from config.example.json
+  hooks\
+    devin-wrapper.ps1
+    enforce-aikit.ps1
+    enforce-vcs-readonly.ps1
+```
+
+1. Copy the contents of `hooks/` into a `hooks` folder beside your agent's `config.json`. The
+   wrapper resolves policies relative to its own location, so all three must sit together.
+2. Merge `config.example.json` into that `config.json`, replacing `<PATH-TO-HOOKS-DIRECTORY>`
+   with the absolute path to the folder from step 1. Confirm the `pwsh.exe` path matches your
+   install. **Do not reorder the `-Script` list** — see [How a command flows](#how-a-command-flows).
+   JSON cannot carry a comment saying so, so the wrapper refuses an unsafe order rather than
+   relying on you having read this.
+3. Restart the agent and confirm a write is refused — `git commit -m test` should block with
+   the policy's own message.
+
+Keep the hooks on local disk rather than a synced or network folder. A hook that cannot be
+read is a hook that does not run.
+
+### Deploying only the VCS policy
+
+If you do not use aikit, take the read-only guardrail on its own. Copy just
+`devin-wrapper.ps1` and `enforce-vcs-readonly.ps1`, and name one policy:
+
+```
+"command": "\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\" -NoProfile -ExecutionPolicy Bypass -File \"<PATH-TO-HOOKS-DIRECTORY>\\devin-wrapper.ps1\" -Script enforce-vcs-readonly.ps1"
+```
+
+`enforce-aikit.ps1` need not be present at all, and the ordering rule does not apply with one
+policy.
+
+**What you keep:** the whole read-only invariant. A VCS write is refused, and so is a
+compound command containing one — `git status && git commit -m x` is rejected on shape, so
+the guarantee does not depend on the aikit policy being there.
+
+**What you give up:** routing for compound commands that contain no VCS at all.
+`npm install && dotnet build` is allowed rather than sent through an audited runner. That is
+the aikit policy's job, and it is the only thing lost.
+
+The policy also runs without the wrapper entirely, accepting both payload shapes and
+answering with an exit code. That suits an agent which reads exit codes — Cascade does; Devin
+Local expects a `{decision, reason}` object on stdout, so it still needs the wrapper.
+
+## Testing
+
+Three corpora, 334 cases, about half a minute all together:
+
+```
+pwsh -NoProfile -File tests/test-enforce-vcs-readonly.ps1
+pwsh -NoProfile -File tests/test-enforce-aikit.ps1
+pwsh -NoProfile -File tests/test-devin-wrapper.ps1
+```
+
+Classification cases dot-source a policy with `-AsModule` and call it in-process; protocol
+cases spawn a real process to cover stdin, both payload shapes, and exit codes. The aikit
+corpus drives its doctor branches from captured `aikit repo doctor --json` fixtures, so it
+needs neither aikit installed nor a particular repository state. The wrapper corpus is
+entirely out-of-process, since loading policies and emitting a decision is all the wrapper
+does.
+
+Useful switches: `-Filter <substring>` to run one slice, `-ShowReasons` to print block
+messages, `-Quiet` for the summary alone, `-LogPath` to write the log elsewhere.
+
+Full logs, including the policy's own message for every refusal, are written to `tmp/` at the
+repository root, which is created on demand. Nothing generated by a run lands in the source
+tree, which is why `.gitignore` carries no rule for run artifacts.
+
+## Decisions behind the vcs policy
+
+Recorded so they don't get relitigated. The reasoning is in each script's own header.
+
+- **The invariant is the editor's "Undo Changes."** That gesture reaches exactly one kind of
+  state: tracked files whose working-tree content differs from HEAD. So no permitted command
+  may move HEAD, change **what is staged in** the index, write refs, touch the stash, rewrite
+  object storage, delete untracked files, change configuration, or leave a sticky mode. A
+  command that moves HEAD is worse than one that fails, because Undo Changes keeps working
+  afterward and silently restores against the wrong baseline.
+- **"Staged content", not "the index file".** `git status` may rewrite the index to refresh
+  cached stat information, and that is accepted: it changes no staged content, no tracked
+  file, and nothing "Undo Changes" would restore. Reading the invariant as "never writes the
+  index file" would refuse the most common read in the corpus while protecting nothing. The
+  test that matters is whether a command changes what a subsequent restore would produce.
+- **No write surface at all.** `git checkout -- <file>` is blocked. Agents edit working-tree
+  files with their own file tools, so git only needs to supply knowledge. Restoring a file is
+  `git show HEAD:<path>` plus an ordinary editor write, which keeps the change visible for
+  review. This also removed a subprocess the policy used to spawn to validate paths.
+- **Reads are deliberately generous.** A wrongly blocked read costs competence and makes the
+  agent thrash; a read cannot create repair work. Subcommands with no write form use the
+  `Open` model and accept any option except the external-program denylist.
+- **The denylist holds long options only.** Short options mean different things per
+  subcommand: `-o` is `--others` to `git ls-files`, `-w` is `--ignore-all-space` to
+  `git diff`. Subcommands needing a short option blocked declare it via `BlockedShorts`.
+- **Policy stays in the script, not a config file.** The tables are already declarative, so a
+  config file would add a second thing that can go missing, stale, or malformed, and would
+  invite policy edits that skip the test corpus. If external control is ever needed, the safe
+  shape is narrowing-only: able to block more, never to allow more.
+
+## Scope and limitations
+
+Stated plainly so nobody over-trusts these.
+
+- **Direct invocations only.** Git calls inside `.py` or `.js` files are not seen. Inline
+  forms such as `python -c "...'git','commit'..."` are caught by the indirect-execution
+  check; file-based ones are not.
+- **Scripts run through `aikit script run` are not inspected.** What that costs is bounded by
+  the evaluation order: because `enforce-vcs-readonly.ps1` runs first, a command carrying a
+  VCS write is refused before the aikit policy can offer to route it, so the aikit path only
+  ever receives commands the VCS policy has already cleared. It is still an uninspected
+  channel — an agent that writes a VCS command *into* a script, rather than being told to,
+  is not stopped by either policy.
+- **`aikit script run` is an audited runner, not a security sandbox.** It records what ran; it
+  does not constrain it.
+- **PowerShell grammar only.** See [Requirements](#requirements).
+- **This is a guardrail, not a security boundary.** It exists to keep an agent's mistakes
+  cheap to undo. It is not designed to withstand an adversary who controls the command string.
+
+## Outstanding
+
+1. **Nothing here has run against a live agent.** All 334 cases pass on macOS under
+   `pwsh 7.6.4`, which covers classification, doctor handling, policy ordering, scope
+   isolation, and the decision object's shape. What it cannot cover is whether Devin honours
+   the `{decision, reason}` object as expected. Verify on a real install before trusting it.
+
+2. **Test what the agent does when a hook cannot start.** Now that `pwsh` is a dependency that
+   can be absent, point the config at a nonexistent interpreter and see whether a write is
+   still refused. If the agent treats a failed hook as success, the guardrail disappears
+   exactly when a machine is newly set up — and the absolute-path requirement becomes
+   mandatory rather than advisory. The policies fail closed; whether the *agent* does is
+   unknown.
+
+3. **Optional, if `git checkout -- <file>` being blocked proves annoying in practice.** The
+   safe way to restore it is not to widen the policy but to capture a pre-image: copy the
+   affected paths aside before permitting the command, so backing out is copying a file back.
+   That makes the hook a writer, which is a real design change and should be a deliberate
+   decision rather than a workaround.
+
+## Versioning
+
+The deployed artifact is the `.ps1` files themselves, copied onto a machine — there is no
+package manager and no checkout on the target. So each file reports its own version:
+
+```powershell
+pwsh -File hooks/enforce-vcs-readonly.ps1 -Version
+pwsh -File hooks/enforce-aikit.ps1 -Version
+pwsh -File hooks/devin-wrapper.ps1 -Version
+```
+
+Each is versioned separately because each can be deployed independently. That is the only way
+to tell a current copy from an older one on a machine you are looking at.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). The short version: add a corpus case before changing a
+policy, add a table row rather than a branch, make every refusal name an alternative, and do
+not trust a green suite — several defects here passed every existing test while being live
+bypasses.
+
+Bypass reports are the most valuable kind of issue. [SECURITY.md](SECURITY.md) says what
+counts as one.
+
+## License
+
+MIT

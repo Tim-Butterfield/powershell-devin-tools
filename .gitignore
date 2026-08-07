@@ -1,0 +1,12 @@
+# macOS
+.DS_Store
+._*
+
+# Windows — this folder is edited from Windows as well as macOS
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# Editors
+*.swp
+*~

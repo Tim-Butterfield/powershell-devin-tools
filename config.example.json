@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "exec",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\" -NoProfile -ExecutionPolicy Bypass -File \"<PATH-TO-HOOKS-DIRECTORY>\\devin-wrapper.ps1\" -Script enforce-vcs-readonly.ps1,enforce-aikit.ps1",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
