@@ -1,6 +1,6 @@
 ---
 name: aikit-continue
-description: "Resume work after enforce-aikit.ps1 refused a compound terminal command and ended the turn. Re-checks aikit state with repo doctor, rewrites the blocked operations as a script in an allowed location, runs it through the audited runner, reads the captured output, and continues the original task. USE FOR: USE AIKIT NOW, Blocked compound terminal command, aikit script run, cascade-command.ps1, aikit repo doctor, hook blocked a piped or chained command, agent stopped after a shell operator was refused, retry after the user initialized aikit, continue original task after an aikit block. DO NOT USE FOR: VCS COMMAND BLOCKED (use vcs-continue), a policy file that is missing or will not load (use hooks-doctor), initializing aikit in a repository that has never had it."
+description: "Resume work after enforce-aikit.ps1 refused a compound terminal command and ended the turn. Re-checks aikit state with doctor, rewrites the blocked operations as a script in an allowed location, runs it through the audited runner, reads the captured output, and continues the original task. USE FOR: USE AIKIT NOW, Blocked compound terminal command, aikit script run, cascade-command.ps1, aikit doctor, hook blocked a piped or chained command, agent stopped after a shell operator was refused, retry after the user initialized aikit, continue original task after an aikit block. DO NOT USE FOR: VCS COMMAND BLOCKED (use vcs-continue), a policy file that is missing or will not load (use hooks-doctor), initializing aikit in a repository that has never had it."
 ---
 
 # Continue after an aikit block
@@ -36,30 +36,43 @@ policy is trying to prevent; the goal is the outcome, not the command.
 
 The refusal message describes the state **at the moment you were blocked**. That is often
 stale by the time this skill runs — most obviously when you are here for the second time
-because the user has since run `aikit repo init`. Ask aikit instead:
+because the user has since run `aikit init`. Ask aikit instead:
 
 ```
-aikit repo doctor --json
+aikit doctor --json
 ```
 
-This is a single simple command, so the hook permits it. Branch on what it returns, not on
-what the message said:
+This is a single simple command, so the hook permits it. Add `--cwd <dir>` if you need to ask
+about a directory other than the one you are in — that is what it is for, and it saves a
+`cd` the hook would refuse anyway.
+
+Branch on what it returns, not on what the message said. Read the rows in order; the first
+one that matches wins:
 
 | Doctor says | Do |
 | --- | --- |
+| `"root_source": "cwd_no_marker"` | **Stop.** No `.git`, `.hg` or `.aikit` marker anywhere above here, so `repo_root` is just the current directory, not a root anyone chose. Ask the user which folder to use — do not read the rest of the report |
 | `"ready": true` | Step 3 — and take `repo_root`, `allowed_script_locations` and `runners` from this same output |
-| `"aikit_dir_exists": false` or `"temp_dir_exists": false` | **Stop.** Ask the user to run `aikit repo init` from `repo_root` — or `aikit folder init` if `"vcs": "none"` |
+| `"aikit_dir_exists": false` or `"temp_dir_exists": false` | **Stop.** Ask the user to run `aikit init --require-repo` from `repo_root` — or `aikit init --require-folder` if `"vcs": "none"` |
 | `"aikit_ignored": false` with a `vcs` other than `none` | **Stop.** Same request; an unignored `.aikit/` would commit captured run output |
 | `"any_runner_available": false` | **Stop.** No interpreter aikit can use. Reinitializing will not fix it; the user must install one |
 | `"warnings": [ ... ]` non-empty and `ready` false | **Stop.** Report the warnings verbatim |
 | `"blocked_state"` non-null, or `blocked_repo_not_found` | **Stop.** No aikit root from here; ask the user which folder to use |
 | the command itself fails or the JSON will not parse | **Stop.** Report it; do not guess |
 
+`doctor` is read-only and does not fail in an uninitialized or unanchored directory: it
+reports `ready: false` and exits 0. So a zero exit code is not evidence of a root — the
+`root_source` row above is what tells you there is one.
+
+If a command named here is rejected as unknown, the installed aikit is a different version
+from the one this skill was written against. `aikit agents-md` prints the guide compiled into
+that binary, so it always matches; read it rather than guessing at a replacement spelling.
+
 The refusal message is still worth reading for its `(<reason>)`, which names the shape that
 was refused — pipeline, chain, redirect, nested shell, interpreter with inline code. That
 tells you what has to move into the script.
 
-**Never run `aikit repo init` or `aikit folder init` yourself.** The hook deliberately
+**Never run `aikit init` yourself, in any of its forms.** The hook deliberately
 refuses to initialize automatically, so that creating aikit state in a repository is always a
 decision the user made. Doing it "helpfully" defeats that, and you are the second line of
 that defence.

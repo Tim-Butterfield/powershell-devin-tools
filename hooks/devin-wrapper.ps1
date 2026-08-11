@@ -125,7 +125,7 @@ if ($null -eq $command -or $command -isnot [string] -or [string]::IsNullOrWhiteS
 $command = [string]$command
 
 # The Cascade payload carries its own working directory. Preferring it matters because the
-# aikit policy runs `aikit repo doctor` there: the wrong directory yields routing guidance
+# aikit policy runs `aikit doctor` there: the wrong directory yields routing guidance
 # for the wrong repository.
 $cwd = ''
 if ($payload.PSObject.Properties['tool_info'] -and

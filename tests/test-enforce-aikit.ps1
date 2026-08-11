@@ -7,7 +7,7 @@ The policy has two halves and this corpus drives them separately.
 
 Shape cases call Get-CommandShapeReason, which is pure parsing: a simple command returns an empty reason, anything compound returns a description. These carry the policy's real risk, because a shape wrongly judged simple is a compound command that reaches the shell unaudited.
 
-Doctor cases call Get-AikitClassification with a captured `aikit repo doctor --json` payload and an exit code, and assert on the guidance the agent would be told. This is why the corpus needs neither aikit installed nor a particular repository state: the fixtures below were captured from a real doctor run and edited per case.
+Doctor cases call Get-AikitClassification with a captured `aikit doctor --json` payload and an exit code, and assert on the guidance the agent would be told. This is why the corpus needs neither aikit installed nor a particular repository state: the fixtures below were captured from a real doctor run and edited per case.
 
 Protocol cases run the hook as a real child process to cover reading standard input, both payload shapes, and exit codes. They do touch the real environment, but their expectations hold either way: a simple command is allowed before aikit is ever consulted, and a compound command is blocked whether aikit answers, is missing, or fails.
 
@@ -202,42 +202,62 @@ $shapeCases = @(
     New-ShapeCase "git status`ngit log" 'compound' 'newline separates statements just as a semicolon does'
 )
 
-# Captured from a real `aikit repo doctor --json` run, then edited per case. Trimmed to
+# Captured from a real `aikit doctor --json` run, then edited per case. Trimmed to
 # the fields the policy reads so an edit is visible at a glance.
 $readyReport = @'
-{"schema_version":1,"kind":"aikit.repo_doctor","repo_root":"/repo","vcs":"git",
+{"schema_version":1,"kind":"aikit.repo_doctor","repo_root":"/repo","root_source":"marker","vcs":"git",
  "aikit_dir_exists":true,"temp_dir_exists":true,"aikit_ignored":true,
  "any_runner_available":true,"warnings":[],"ready":true}
 '@
 
 $uninitializedReport = @'
-{"schema_version":1,"kind":"aikit.repo_doctor","repo_root":"/repo","vcs":"git",
+{"schema_version":1,"kind":"aikit.repo_doctor","repo_root":"/repo","root_source":"marker","vcs":"git",
  "aikit_dir_exists":false,"temp_dir_exists":false,"aikit_ignored":false,
  "any_runner_available":true,"warnings":[],"ready":false}
 '@
 
 $uninitializedFolderReport = @'
-{"schema_version":1,"kind":"aikit.repo_doctor","repo_root":"/folder","vcs":"none",
+{"schema_version":1,"kind":"aikit.repo_doctor","repo_root":"/folder","root_source":"marker","vcs":"none",
  "aikit_dir_exists":false,"temp_dir_exists":false,"aikit_ignored":false,
  "any_runner_available":true,"warnings":[],"ready":false}
 '@
 
 $notIgnoredReport = @'
-{"schema_version":1,"kind":"aikit.repo_doctor","repo_root":"/repo","vcs":"git",
+{"schema_version":1,"kind":"aikit.repo_doctor","repo_root":"/repo","root_source":"marker","vcs":"git",
  "aikit_dir_exists":true,"temp_dir_exists":true,"aikit_ignored":false,
  "any_runner_available":true,"warnings":[],"ready":false}
 '@
 
 $noRunnerReport = @'
-{"schema_version":1,"kind":"aikit.repo_doctor","repo_root":"/repo","vcs":"git",
+{"schema_version":1,"kind":"aikit.repo_doctor","repo_root":"/repo","root_source":"marker","vcs":"git",
  "aikit_dir_exists":true,"temp_dir_exists":true,"aikit_ignored":true,
  "any_runner_available":false,"warnings":[],"ready":false}
 '@
 
 $warningReport = @'
-{"schema_version":1,"kind":"aikit.repo_doctor","repo_root":"/repo","vcs":"git",
+{"schema_version":1,"kind":"aikit.repo_doctor","repo_root":"/repo","root_source":"marker","vcs":"git",
  "aikit_dir_exists":true,"temp_dir_exists":true,"aikit_ignored":true,
  "any_runner_available":true,"warnings":["outputs dir not writable"],"ready":false}
+'@
+
+# Current aikit does not fail in a directory with no `.git`, `.hg` or `.aikit` marker above
+# it: doctor exits 0 and reports against the current directory, marking it as unanchored.
+# repo_root here is a real path that is not a root, which is exactly the confusion
+# root_source exists to prevent.
+$unanchoredReport = @'
+{"schema_version":1,"kind":"aikit.repo_doctor","repo_root":"/somewhere","root_source":"cwd_no_marker","vcs":"none",
+ "aikit_dir_exists":false,"temp_dir_exists":false,"aikit_ignored":false,
+ "any_runner_available":true,"warnings":["no aikit root found from the current directory"],"ready":false}
+'@
+
+# A report no released aikit produces -- readiness there requires root_source 'marker', so
+# the two fields cannot really disagree. It is here to pin the ORDER: root_source is read
+# before ready, so a report that ever did disagree could not talk the policy into treating a
+# working directory as the aikit root.
+$unanchoredReadyReport = @'
+{"schema_version":1,"kind":"aikit.repo_doctor","repo_root":"/somewhere","root_source":"cwd_no_marker","vcs":"none",
+ "aikit_dir_exists":true,"temp_dir_exists":true,"aikit_ignored":false,
+ "any_runner_available":true,"warnings":[],"ready":true}
 '@
 
 $truncatedReport = '{"schema_version":1,"kind":"aikit.repo_doctor","vcs":"git","ready":true}'
@@ -260,15 +280,17 @@ $doctorCases = @(
     New-DoctorCase 'ready root names the helper script' 0 $readyReport 'cascade-command' 'the stem is deliberately stable across agents; the extension is not named here because it depends on the runners doctor reports on that machine'
     New-DoctorCase 'ready root defers the location to doctor' 0 $readyReport 'allowed_script_locations' 'the message must not hardcode a path -- another machine may allow a different one'
     New-DoctorCase 'ready root carries the shape reason' 0 $readyReport 'shell operators' 'the agent is told why the raw command was refused'
-    New-DoctorCase 'uninitialized repo asks for repo init' 0 $uninitializedReport 'aikit repo init' 'the hook never initializes on its own'
-    New-DoctorCase 'uninitialized folder asks for folder init' 0 $uninitializedFolderReport 'aikit folder init' 'vcs none takes the folder form'
-    New-DoctorCase 'aikit dir not ignored counts as uninitialized' 0 $notIgnoredReport 'aikit repo init' 'a tracked .aikit would commit captured output'
+    New-DoctorCase 'uninitialized repo asks for repo init' 0 $uninitializedReport 'aikit init --require-repo' 'the hook never initializes on its own; --require-repo makes adaptive init refuse rather than quietly create folder-mode state'
+    New-DoctorCase 'uninitialized folder asks for folder init' 0 $uninitializedFolderReport 'aikit init --require-folder' 'vcs none takes the folder assertion'
+    New-DoctorCase 'aikit dir not ignored counts as uninitialized' 0 $notIgnoredReport 'aikit init --require-repo' 'a tracked .aikit would commit captured output'
     New-DoctorCase 'no runner is not an init problem' 0 $noRunnerReport 'no supported script runner' 'reinitializing would not fix it, so it must not be suggested'
     New-DoctorCase 'other not-ready reports warnings' 0 $warningReport 'outputs dir not writable' 'the doctor warning reaches the user verbatim'
     New-DoctorCase 'unparseable doctor output fails closed' 0 'this is not json' 'unreadable or incomplete'
     New-DoctorCase 'doctor missing repo_root fails closed' 0 $truncatedReport 'unreadable or incomplete' 'a report without a root cannot name where to work'
-    New-DoctorCase 'doctor missing ready is treated as not ready' 0 $sparseReport 'aikit repo init' 'absent flags read as not set rather than throwing under strict mode'
-    New-DoctorCase 'no aikit root found' 1 'blocked_repo_not_found: no aikit root found' 'No enclosing repository' 'the sentinel is plain text on a non-zero exit, not JSON'
+    New-DoctorCase 'doctor missing ready is treated as not ready' 0 $sparseReport 'aikit init --require-repo' 'absent flags read as not set rather than throwing under strict mode'
+    New-DoctorCase 'unanchored report is not a root' 0 $unanchoredReport 'No enclosing repository' 'doctor now succeeds where it used to block, so a zero exit must not be read as a root'
+    New-DoctorCase 'unanchored beats ready' 0 $unanchoredReadyReport 'No enclosing repository' 'root_source is checked first; naming a cwd as the aikit root is the failure this prevents'
+    New-DoctorCase 'no aikit root found' 1 'blocked_repo_not_found: no aikit root found' 'No enclosing repository' 'the older sentinel on a non-zero exit still routes to the same guidance'
     New-DoctorCase 'unexpected doctor failure is distinguished' 1 'panic: something broke' 'failed unexpectedly' 'a real failure must not be reported as a missing root'
     New-DoctorCase 'empty output on success falls through to not found' 0 '' 'No enclosing repository'
 )

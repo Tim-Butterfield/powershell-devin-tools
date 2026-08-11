@@ -5,7 +5,7 @@ Routes compound or approval-prone terminal work toward the configured aikit work
 .DESCRIPTION
 This script is a PreToolUse policy. It reads a hook JSON payload from standard input and uses the PowerShell parser to detect pipelines, chaining, multiple statements, variable assignment or expansion, script blocks, subexpressions, redirection, multiline commands, nested shells, and other non-simple command shapes.
 
-Simple terminal commands are allowed. Compound commands are blocked with an instruction-first message that identifies the aikit root discovered by `aikit repo doctor --json` and directs the next conversation turn to reuse `.aikit/temp/cascade-command.ps1`, validate it with `aikit script check`, execute it with `aikit script run`, and inspect the captured output.
+Simple terminal commands are allowed. Compound commands are blocked with an instruction-first message that identifies the aikit root discovered by `aikit doctor --json` and directs the next conversation turn to reuse `.aikit/temp/cascade-command.ps1`, validate it with `aikit script check`, execute it with `aikit script run`, and inspect the captured output.
 
 The hook never initializes aikit automatically. If the repository or folder is not ready, it tells the user which explicit initialization action is required. Helper-script naming is kept stable for sequential work and numbered only for overlapping executions.
 
@@ -40,7 +40,7 @@ $ErrorActionPreference = 'Stop'
 
 # Deployed by being copied, so the file has to be able to say what it is. See the note in
 # enforce-vcs-readonly.ps1; each policy versions itself because each deploys independently.
-$script:PolicyVersion = '1.1.0'
+$script:PolicyVersion = '1.2.0'
 
 if ($Version -and -not $AsModule) {
     Write-Output "enforce-aikit.ps1 $script:PolicyVersion"
@@ -379,7 +379,7 @@ function Get-CommandShapeReason {
 }
 
 # --- Doctor interpretation --------------------------------------------------
-# Pure interpretation of an `aikit repo doctor --json` result. Takes the exit code
+# Pure interpretation of an `aikit doctor --json` result. Takes the exit code
 # and raw output rather than running anything, so the corpus can drive every branch
 # from captured fixtures.
 
@@ -393,6 +393,18 @@ function Get-DoctorField {
         return $Report.$Name
     }
     return $Default
+}
+
+# Two doctor outcomes mean "there is no root here", and both have to say the same thing.
+# Current aikit reports an unanchored directory in a successful report (root_source
+# 'cwd_no_marker'); older aikit refused with a non-zero exit and blocked_repo_not_found.
+function New-NoRootClassification {
+    param(
+        [Parameter(Mandatory = $true)][string]$ShapeReason,
+        [string]$Location = ''
+    )
+
+    New-Classification $false "Blocked compound terminal command ($ShapeReason). No enclosing repository or initialized .aikit root was found from '$Location'. Do not choose a root or initialize aikit automatically. Stop and ask the user to select the intended folder. The user should run 'aikit init --require-repo' at a Git or Mercurial repository root, or 'aikit init --require-folder' in the chosen general folder, then retry."
 }
 
 function Get-AikitClassification {
@@ -417,25 +429,41 @@ function Get-AikitClassification {
             return New-Classification $false "Blocked compound terminal command ($ShapeReason). aikit returned an unreadable or incomplete doctor report. Do not bypass the hook; report the failure to the user."
         }
 
+        # A successful report is not evidence that a root exists. With no `.git`, `.hg` or
+        # `.aikit` marker anywhere up the tree, doctor reports against the current directory
+        # and says so with root_source 'cwd_no_marker' rather than failing -- so trusting
+        # repo_root here would name a directory the user never chose as the aikit root.
+        #
+        # Tested for equality rather than as "anything but 'marker'", which would be the
+        # fail-closed spelling but is wrong twice: an older aikit omits the field entirely,
+        # and a later one may name a third kind of root. Both are anchored somewhere; only
+        # this one value means the cwd was used as a fallback.
+        if ([string](Get-DoctorField $doctor 'root_source' '') -eq 'cwd_no_marker') {
+            return New-NoRootClassification -ShapeReason $ShapeReason -Location $root
+        }
+
         if ([bool](Get-DoctorField $doctor 'ready' $false)) {
-            # The write location and script language come from `aikit repo doctor --json`
+            # The write location and script language come from `aikit doctor --json`
             # (allowed_script_locations, runners) rather than being named here: a repository
             # may allow a different location, and the machine running the script may have no
             # PowerShell. Naming a path here would contradict the aikit-continue skill, which
             # reads them from doctor.
-            return New-Classification $false "USE AIKIT NOW. Continue this turn; do not stop or ask the user to say continue. Working from root '$root', reuse the helper script named cascade-command in the first location 'aikit repo doctor --json' reports under allowed_script_locations, with the extension matching an available runner it reports. First write the blocked operations into that script, then run 'aikit script check <script> --json', and if accepted 'aikit script run <script> --json'. Read the captured output the envelope names, then resume the original task. Do not retry the raw command. Only use the lowest available cascade-command-N for overlapping execution; never create descriptive, timestamped, hashed, or task-specific names. The raw command was blocked because it used $ShapeReason."
+            return New-Classification $false "USE AIKIT NOW. Continue this turn; do not stop or ask the user to say continue. Working from root '$root', reuse the helper script named cascade-command in the first location 'aikit doctor --json' reports under allowed_script_locations, with the extension matching an available runner it reports. First write the blocked operations into that script, then run 'aikit script check <script> --json', and if accepted 'aikit script run <script> --json'. Read the captured output the envelope names, then resume the original task. Do not retry the raw command. Only use the lowest available cascade-command-N for overlapping execution; never create descriptive, timestamped, hashed, or task-specific names. The raw command was blocked because it used $ShapeReason."
         }
 
         $needsInitialization = -not [bool](Get-DoctorField $doctor 'aikit_dir_exists' $false) -or
             -not [bool](Get-DoctorField $doctor 'temp_dir_exists' $false) -or
             ($vcs -ne 'none' -and -not [bool](Get-DoctorField $doctor 'aikit_ignored' $false))
         if ($needsInitialization) {
-            $initCommand = if ($vcs -eq 'none') { 'aikit folder init' } else { 'aikit repo init' }
+            # `aikit init` is adaptive: it does the right thing in a repository and in a plain
+            # folder. The --require-* flag is named anyway, so that init refuses rather than
+            # silently producing folder-mode state in a directory the user believed was a repo.
+            $initCommand = if ($vcs -eq 'none') { 'aikit init --require-folder' } else { 'aikit init --require-repo' }
             return New-Classification $false "Blocked compound terminal command ($ShapeReason). The applicable aikit root '$root' is not initialized or lacks required local setup (vcs: $vcs). Do not initialize it automatically. Stop and ask the user to run '$initCommand' from '$root', then retry after the user confirms initialization."
         }
 
         if (-not [bool](Get-DoctorField $doctor 'any_runner_available' $false)) {
-            return New-Classification $false "Blocked compound terminal command ($ShapeReason). The aikit root '$root' exists, but no supported script runner is available. Re-running aikit initialization will not fix this. Stop and ask the user to install or configure an applicable runner, then rerun 'aikit repo doctor --json'."
+            return New-Classification $false "Blocked compound terminal command ($ShapeReason). The aikit root '$root' exists, but no supported script runner is available. Re-running aikit initialization will not fix this. Stop and ask the user to install or configure an applicable runner, then rerun 'aikit doctor --json'."
         }
 
         $warnings = @(Get-DoctorField $doctor 'warnings' @()) -join '; '
@@ -443,10 +471,10 @@ function Get-AikitClassification {
     }
 
     if ($DoctorExitCode -ne 0 -and $DoctorOutput -notmatch 'blocked_repo_not_found') {
-        return New-Classification $false "Blocked compound terminal command ($ShapeReason). 'aikit repo doctor --json' failed unexpectedly: $DoctorOutput. Do not run the command directly or initialize aikit automatically; report the discovery failure to the user."
+        return New-Classification $false "Blocked compound terminal command ($ShapeReason). 'aikit doctor --json' failed unexpectedly: $DoctorOutput. Do not run the command directly or initialize aikit automatically; report the discovery failure to the user."
     }
 
-    return New-Classification $false "Blocked compound terminal command ($ShapeReason). No enclosing repository or initialized .aikit root was found from '$CommandCwd'. Do not choose a root or initialize aikit automatically. Stop and ask the user to select the intended folder. The user should run 'aikit repo init' at a Git or Mercurial repository root, or 'aikit folder init' in the chosen general folder, then retry."
+    New-NoRootClassification -ShapeReason $ShapeReason -Location $CommandCwd
 }
 
 # --- Composition ------------------------------------------------------------
@@ -477,26 +505,26 @@ function Test-CommandLine {
     try {
         $null = Get-Command aikit -CommandType Application -ErrorAction Stop
     } catch {
-        return New-Classification $false "Blocked compound terminal command ($shapeReason). The hook could not run 'aikit repo doctor --json'. Do not run the command directly or initialize aikit automatically; report the aikit discovery failure to the user."
+        return New-Classification $false "Blocked compound terminal command ($shapeReason). The hook could not run 'aikit doctor --json'. Do not run the command directly or initialize aikit automatically; report the aikit discovery failure to the user."
     }
 
+    # --cwd rather than Push-Location: aikit resolves the root from it directly, which is
+    # what it exists for. Navigating the shell first is the step that breaks on quoting,
+    # spaces and drive-relative paths, and a failure there looks like an aikit failure.
     $doctorOutput = ''
     $doctorExitCode = 0
-    Push-Location -LiteralPath $CommandCwd
     try {
         $previousErrorActionPreference = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         try {
-            $doctorLines = @(& aikit repo doctor --json 2>&1)
+            $doctorLines = @(& aikit doctor --json --cwd $CommandCwd 2>&1)
             $doctorExitCode = $LASTEXITCODE
             $doctorOutput = ($doctorLines | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
         } finally {
             $ErrorActionPreference = $previousErrorActionPreference
         }
     } catch {
-        return New-Classification $false "Blocked compound terminal command ($shapeReason). The hook could not run 'aikit repo doctor --json'. Do not run the command directly or initialize aikit automatically; report the aikit discovery failure to the user."
-    } finally {
-        Pop-Location
+        return New-Classification $false "Blocked compound terminal command ($shapeReason). The hook could not run 'aikit doctor --json'. Do not run the command directly or initialize aikit automatically; report the aikit discovery failure to the user."
     }
 
     Get-AikitClassification -ShapeReason $shapeReason -DoctorExitCode $doctorExitCode -DoctorOutput $doctorOutput -CommandCwd $CommandCwd

@@ -87,11 +87,11 @@ carries the longer form — the branches, the edge cases, the things that would 
 Nor may a message name a path, a filename extension, or a tool location. The hook runs on the
 agent's machine; the repository, its runners and its allowed script locations are somewhere
 else. Where those matter, tell the agent which command reports them — the aikit refusal names
-`aikit repo doctor --json` and its `allowed_script_locations` and `runners` fields rather than
+`aikit doctor --json` and its `allowed_script_locations` and `runners` fields rather than
 naming a directory that may not exist there.
 
 Keep the skills honest about what they must *not* do. `aikit-continue` is explicitly barred
-from running `aikit repo init`, because the policy declines to initialize so that the decision
+from running `aikit init`, because the policy declines to initialize so that the decision
 stays the user's; a skill that did it "helpfully" would quietly undo that.
 
 ## Every refusal names an alternative

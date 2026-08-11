@@ -42,10 +42,16 @@ wherever the agent's shell is PowerShell, and misleading where it is bash or zsh
 agent whose shell is zsh.
 
 `enforce-aikit.ps1` additionally requires [aikit](https://github.com/Tim-Butterfield/aikit)
-on `PATH`; it calls `aikit repo doctor --json` to locate the workflow root. If aikit is
+on `PATH`; it calls `aikit doctor --json` to locate the workflow root. If aikit is
 absent the policy fails closed, refusing compound commands with a message naming the
 discovery failure. `enforce-vcs-readonly.ps1` has no such dependency and can be deployed
 alone.
+
+That call is against aikit's current command surface — `doctor`, `init`, `script check`,
+`script run`. An aikit old enough to still spell those `repo doctor` and `repo init`/`folder
+init` will reject the call, and the policy will refuse compound commands with a discovery
+failure rather than misread it. `aikit agents-md` prints the guide compiled into whichever
+binary is installed, which is the way to check.
 
 ## Why PowerShell 7 only
 
@@ -111,7 +117,7 @@ hooks/
   enforce-vcs-readonly.ps1             policy: keeps Git and Mercurial read-only
 tests/
   test-enforce-vcs-readonly.ps1        256-case corpus for the vcs policy
-  test-enforce-aikit.ps1               95-case corpus for the aikit policy
+  test-enforce-aikit.ps1               97-case corpus for the aikit policy
   test-devin-wrapper.ps1               21-case corpus for the wrapper
 skills/
   aikit-continue/SKILL.md              resume after a compound-command refusal
@@ -183,7 +189,7 @@ instead, but by then the turn is over and the message may be behind the agent.
 
 | Skill | Invoke after | What it carries |
 | --- | --- | --- |
-| `aikit-continue` | `Blocked compound terminal command` | re-checks state with `aikit repo doctor --json` rather than trusting the refusal, branches on the one resumable outcome out of seven, and takes the script location, runner and output root from that output instead of assuming them |
+| `aikit-continue` | `Blocked compound terminal command` | re-checks state with `aikit doctor --json` rather than trusting the refusal, branches on the one resumable outcome out of eight, and takes the script location, runner and output root from that output instead of assuming them |
 | `vcs-continue` | `VCS COMMAND BLOCKED` | routing by intent — learn, undo, or genuinely write — including the two-step restore that replaces `git checkout -- <file>` |
 | `hooks-doctor` | any refusal that means the *install* is broken | what to check when the wrapper is failing closed, using file reads because every `exec` is refused at that point |
 
@@ -193,11 +199,11 @@ each skill says so explicitly, so no instruction has to be typed after a block.
 **They are optional.** The hooks enforce identically without them, and every refusal message
 is written to stand alone — an agent on a machine with no skills installed still gets a
 complete instruction. The skills exist because a message that stands alone cannot also carry
-seven branches. Nothing in `hooks/` depends on anything in `skills/` being present, and
+eight branches. Nothing in `hooks/` depends on anything in `skills/` being present, and
 neither assumes a particular path on the machine it lands on.
 
 Two things they deliberately refuse to do, because both would defeat a decision made on
-purpose: `aikit-continue` never runs `aikit repo init` (the policy declines to initialize so
+purpose: `aikit-continue` never runs `aikit init` (the policy declines to initialize so
 that creating aikit state stays the user's choice), and `hooks-doctor` never edits
 `config.json` or disables a hook to get work moving.
 
@@ -287,7 +293,7 @@ pwsh -NoProfile -File tests/test-devin-wrapper.ps1
 
 Classification cases dot-source a policy with `-AsModule` and call it in-process; protocol
 cases spawn a real process to cover stdin, both payload shapes, and exit codes. The aikit
-corpus drives its doctor branches from captured `aikit repo doctor --json` fixtures, so it
+corpus drives its doctor branches from captured `aikit doctor --json` fixtures, so it
 needs neither aikit installed nor a particular repository state. The wrapper corpus is
 entirely out-of-process, since loading policies and emitting a decision is all the wrapper
 does.
