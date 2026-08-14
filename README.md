@@ -116,13 +116,15 @@ hooks/
   enforce-aikit.ps1                    policy: routes compound commands through aikit
   enforce-vcs-readonly.ps1             policy: keeps Git and Mercurial read-only
 tests/
-  test-enforce-vcs-readonly.ps1        256-case corpus for the vcs policy
-  test-enforce-aikit.ps1               97-case corpus for the aikit policy
+  test-enforce-vcs-readonly.ps1        257-case corpus for the vcs policy
+  test-enforce-aikit.ps1               99-case corpus for the aikit policy
   test-devin-wrapper.ps1               21-case corpus for the wrapper
 skills/
   aikit-continue/SKILL.md              resume after a compound-command refusal
   vcs-continue/SKILL.md                resume after a read-only refusal
   hooks-doctor/SKILL.md                diagnose a hook that refuses everything
+  record-session/SKILL.md              append one telemetry row to a session log
+  record-session/TESTS.md              manual checklist; the skill has no .ps1 to drive a corpus
 ```
 
 This mirrors the deployment layout: the agent's `config.json` sits in its configuration
@@ -184,17 +186,30 @@ Exit code 2 does more than refuse the command: it commonly **ends the agent's tu
 agent stops mid-task, and someone has to start it again. The refusal message says what to do
 instead, but by then the turn is over and the message may be behind the agent.
 
-`skills/` holds three agent skills that close that gap. Each is a directory containing a
-`SKILL.md`, the format Devin and several other agents read.
+`skills/` holds four agent skills. Each is a directory containing a `SKILL.md`, the format
+Devin and several other agents read. Three of them close that gap; the fourth records what
+happened.
 
 | Skill | Invoke after | What it carries |
 | --- | --- | --- |
 | `aikit-continue` | `Blocked compound terminal command` | re-checks state with `aikit doctor --json` rather than trusting the refusal, branches on the one resumable outcome out of eight, and takes the script location, runner and output root from that output instead of assuming them |
 | `vcs-continue` | `VCS COMMAND BLOCKED` | routing by intent — learn, undo, or genuinely write — including the two-step restore that replaces `git checkout -- <file>` |
 | `hooks-doctor` | any refusal that means the *install* is broken | what to check when the wrapper is failing closed, using file reads because every `exec` is refused at that point |
+| `record-session` | a finished session, not a refusal | records a telemetry row for a completed agent session; invoked with `file=` and `session=` arguments |
 
-**Invoke them bare.** `@aikit-continue` with no arguments means "resume the interrupted work";
-each skill says so explicitly, so no instruction has to be typed after a block.
+**Invoke the first three bare.** `@aikit-continue` with no arguments means "resume the
+interrupted work"; each of those skills says so explicitly, so no instruction has to be typed
+after a block.
+
+**`record-session` is the telemetry companion to the enforcement hooks and the recovery
+skills, not a fourth recovery path.** It is the only writer for session logs, and its
+`SKILL.md` is the authoritative contract for the row format: when, which session, which model,
+one of four status words, and structured notes that count the refusals a session hit and the
+recoveries it made. That is what turns a refusal from an anecdote into something countable —
+`blocks=3(vcs:2,aikit:1) recover=1(@vcs-continue)` on a row whose status is `complete` says
+the guardrail worked and the work still landed. It takes two required arguments, appends
+exactly one row, creates nothing, and never fills in the `Disposition` column, which belongs
+to the user.
 
 **They are optional.** The hooks enforce identically without them, and every refusal message
 is written to stand alone — an agent on a machine with no skills installed still gets a
@@ -202,10 +217,12 @@ complete instruction. The skills exist because a message that stands alone canno
 eight branches. Nothing in `hooks/` depends on anything in `skills/` being present, and
 neither assumes a particular path on the machine it lands on.
 
-Two things they deliberately refuse to do, because both would defeat a decision made on
+Three things they deliberately refuse to do, because each would defeat a decision made on
 purpose: `aikit-continue` never runs `aikit init` (the policy declines to initialize so
-that creating aikit state stays the user's choice), and `hooks-doctor` never edits
-`config.json` or disables a hook to get work moving.
+that creating aikit state stays the user's choice), `hooks-doctor` never edits
+`config.json` or disables a hook to get work moving, and `record-session` never creates the
+file, heading or table it was pointed at — a session log invented from a mistyped path looks
+real and collects rows nobody will find.
 
 They are versioned and reviewed with the policies whose messages they respond to, which is why
 they live here rather than in a separate store — a recovery procedure that drifts from the
@@ -283,7 +300,7 @@ Local expects a `{decision, reason}` object on stdout, so it still needs the wra
 
 ## Testing
 
-Three corpora, 372 cases, about half a minute all together:
+Three corpora, 377 cases, about half a minute all together:
 
 ```
 pwsh -NoProfile -File tests/test-enforce-vcs-readonly.ps1
@@ -304,6 +321,11 @@ messages, `-Quiet` for the summary alone, `-LogPath` to write the log elsewhere.
 Full logs, including the policy's own message for every refusal, are written to `tmp/` at the
 repository root, which is created on demand. Nothing generated by a run lands in the source
 tree, which is why `.gitignore` carries no rule for run artifacts.
+
+The skills have no corpus: there is no function for `pwsh` to call, since the thing under test
+is an agent following a `SKILL.md`. `record-session` has a fixed enough contract to be worth
+checking by hand, so its cases live in `skills/record-session/TESTS.md` as a manual checklist —
+run it after any material edit to that skill.
 
 ## Decisions behind the vcs policy
 

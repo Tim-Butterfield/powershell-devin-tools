@@ -397,6 +397,9 @@ $cases = @(
     New-Case 'npm install' 'allow'
     New-Case 'dotnet build' 'allow'
     New-Case 'Get-Content .gitignore' 'allow' 'a filename containing git must not trip the indirect-execution guard'
+    # Every command reaches this policy, not only VCS ones, so the shape record-session runs
+    # for its timestamp has to be pinned here as well as in the aikit corpus.
+    New-Case "Get-Date -Format 'yyyy-MM-dd HH:mm'" 'allow' 'the bare form record-session depends on; quoted, so the parenthesis and quoting rules leave it alone'
 )
 
 # Protocol cases exercise what in-process classification cannot reach: reading standard

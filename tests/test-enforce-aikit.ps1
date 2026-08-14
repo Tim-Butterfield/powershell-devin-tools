@@ -123,6 +123,11 @@ $shapeCases = @(
     # path qualification no longer matter. Any shell invocation is refused.
     New-ShapeCase 'powershell -Command "git commit -m x"' 'compound' 'nested shell hiding a write'
     New-ShapeCase 'pwsh -Command "git push"' 'compound' 'the pwsh spelling of the same evasion'
+    # This pair is the record-session skill's timestamp mechanism. Wrapping a harmless command
+    # in pwsh -Command is still a nested shell and still refused; the bare command is what the
+    # skill runs on a PowerShell-shell machine, so it must stay simple.
+    New-ShapeCase 'pwsh -NoProfile -Command "Get-Date -Format ''yyyy-MM-dd HH:mm''"' 'compound' 'the wrapper is refused on shape, not on what it contains'
+    New-ShapeCase "Get-Date -Format 'yyyy-MM-dd HH:mm'" 'simple' 'the bare form record-session depends on; a quoted format string is data, not a subexpression'
     New-ShapeCase 'cmd /c dir' 'compound' 'nested cmd'
     New-ShapeCase 'bash -c "rm -rf build"' 'compound' 'nested POSIX shell'
     New-ShapeCase 'powershell -EncodedCommand ZwBpAHQA' 'compound' 'encoded command cannot be inspected at all'
