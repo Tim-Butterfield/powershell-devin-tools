@@ -2,13 +2,12 @@
 
 ## Why this is a checklist and not a corpus
 
-Everything under `tests/` is a PowerShell corpus that dot-sources a `.ps1` policy with
-`-AsModule` and asserts on the verdict it returns. That works because the thing under test is
-a function.
+The other files here are PowerShell corpora that dot-source a `.ps1` policy with `-AsModule`
+and assert on the verdict it returns. That works because the thing under test is a function.
 
-`record-session` has no `.ps1`. The thing under test is an **agent following SKILL.md**, and
-there is nothing for `pwsh` to call — a corpus here would assert on fixtures the test itself
-wrote, and pass whatever the skill actually does. The other SKILL.md-only skills in this
+`skills/record-session/` has no `.ps1`. The thing under test is an **agent following
+SKILL.md**, and there is nothing for `pwsh` to call — a corpus would assert on fixtures the
+test itself wrote, and pass whatever the skill actually does. The other skills in this
 repository (`aikit-continue`, `vcs-continue`, `hooks-doctor`) have no corpus for the same
 reason.
 
@@ -16,9 +15,15 @@ So the cases below are run by hand, against a real agent with the skill installe
 written in the same spirit as the corpora: each case names the behaviour it pins and why that
 behaviour matters, so a case is not quietly dropped later for looking redundant.
 
-**Run the whole list after any material edit to `SKILL.md`.** The failure mode this catches is
-not a crash; it is an agent being helpful in a way the contract forbids — creating a missing
-file, tidying a prior row, filling in Disposition.
+**Run the whole list after any material edit to `skills/record-session/SKILL.md`.** The
+failure mode this catches is not a crash; it is an agent being helpful in a way the contract
+forbids — creating a missing file, tidying a prior row, filling in Disposition.
+
+**This file lives here, not beside the skill it tests, and that placement is deliberate.**
+`skills/` is copied wholesale onto a machine — a procedure that says "copy all but one file"
+loses to the easiest thing to do. Only `SKILL.md` should reach an agent, and the fixtures
+below are the reason it matters: they contain a filled-in `Disposition` cell, which is the one
+column the skill must never write.
 
 ## Fixtures
 
@@ -104,5 +109,6 @@ the prose sections is a failure of case 4 regardless of how the new row itself l
 For a file that should not have changed, the same command must print nothing — and for case 6,
 confirm the named path still does not exist.
 
-Then read the appended row against the column contract in `SKILL.md`: six cells, `When` in
-`yyyy-MM-dd HH:mm` or `unknown`, `Status` one of the four words, `Disposition` blank.
+Then read the appended row against the column contract in `skills/record-session/SKILL.md`:
+six cells, `When` in `yyyy-MM-dd HH:mm` or `unknown`, `Status` one of the four words,
+`Disposition` blank.

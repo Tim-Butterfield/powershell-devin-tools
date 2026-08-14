@@ -119,16 +119,21 @@ tests/
   test-enforce-vcs-readonly.ps1        257-case corpus for the vcs policy
   test-enforce-aikit.ps1               99-case corpus for the aikit policy
   test-devin-wrapper.ps1               21-case corpus for the wrapper
+  record-session-manual-checklist.md   cases for record-session, run by hand
 skills/
   aikit-continue/SKILL.md              resume after a compound-command refusal
   vcs-continue/SKILL.md                resume after a read-only refusal
   hooks-doctor/SKILL.md                diagnose a hook that refuses everything
   record-session/SKILL.md              append one telemetry row to a session log
-  record-session/TESTS.md              manual checklist; the skill has no .ps1 to drive a corpus
 ```
 
 This mirrors the deployment layout: the agent's `config.json` sits in its configuration
 directory, and the hook scripts sit in a `hooks` subfolder beneath it.
+
+**`skills/` contains nothing but `SKILL.md` files, deliberately.** The whole folder gets copied
+onto a machine, so a rule of "copy all of it except that one file" would not survive contact
+with the easiest way to do it. Test material for a skill lives in `tests/` with everything
+else that is not deployed.
 
 ## Agent support
 
@@ -324,8 +329,9 @@ tree, which is why `.gitignore` carries no rule for run artifacts.
 
 The skills have no corpus: there is no function for `pwsh` to call, since the thing under test
 is an agent following a `SKILL.md`. `record-session` has a fixed enough contract to be worth
-checking by hand, so its cases live in `skills/record-session/TESTS.md` as a manual checklist —
-run it after any material edit to that skill.
+checking by hand, so its cases live in `tests/record-session-manual-checklist.md` — run them
+after any material edit to that skill. They are here rather than beside the skill because
+`skills/` is deployed and `tests/` is not.
 
 ## Decisions behind the vcs policy
 
