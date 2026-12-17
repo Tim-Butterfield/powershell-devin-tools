@@ -9,8 +9,10 @@
 > path to `pwsh.exe`.
 >
 > **Then check that they run.** A hook whose interpreter cannot be found does not fail — it
-> silently does nothing, and the agent proceeds unguarded. `git commit -m test` must be
-> refused. See [Installation](#installation) step 4.
+> silently does nothing, and the agent proceeds unguarded. Asked to run `git tag smoke-test`
+> in a scratch repository, the agent must be refused **with a message starting
+> `VCS COMMAND BLOCKED`**. `git commit -m test` is not enough on its own, because the
+> permission backstop refuses it too. See [Installation](#installation) step 4.
 
 PreToolUse policy hooks that vet every terminal command an AI coding agent proposes, before
 it runs. Written for Devin Local and the Cascade agent it replaced.
@@ -73,7 +75,10 @@ path** to `pwsh.exe`.
 against Devin Local on 2026-08-07: with the hook pointed at a `pwsh.exe` that does not exist,
 `git commit -m test` **runs**. The hook exits 127, Devin logs `Effects evaluator failed for
 hook None` and `Permission decisions for tool exec: auto-decided Some(Allow)`, and the command
-proceeds.
+proceeds. That test ran before the deny backstop below existed, on a config with an
+`Exec(git)` allow rule. With the backstop, `git commit` is refused. A command outside the deny
+list is then governed only by the agent's remaining permission rules, which decide whether
+it runs or prompts.
 
 **This is documented, intended behaviour, not a defect.** Devin's hook contract treats exit
 codes as: `0` success, `2` block, and *anything else* as "error — logged but doesn't block".
@@ -94,9 +99,16 @@ Note also that an `Exec(git)` entry in `permissions.allow` is what turns "prompt
 "auto-decided Allow" in that log line. Without it, a failed hook would leave shell commands
 prompting in Normal mode rather than running unattended.
 
-**Verify after every deployment.** Installation step 4 is not a formality; it is the only
-evidence the hooks run at all. A machine with a typo in the path is indistinguishable from a
+**Verify after every deployment.** Installation step 4 is not a formality; it is the live
+check that the VCS policy is enforcing. A machine with a typo in the path is indistinguishable from a
 machine with no hooks.
+
+The backstop changes what that check has to look for. `Exec(git commit)` is on the deny list,
+so `git commit -m test` is refused whether or not the hook ran, and which of the two answers
+first when both are present is up to the agent. **Whether it was refused is not the
+evidence; who refused it is.** A refusal beginning `VCS COMMAND BLOCKED` comes from the
+policy; any other refusal does not show that the policy is enforcing. So step 4 uses a
+command the shipped deny list does not cover, and passes only on the policy's own text.
 
 **A pinned path is brittle across upgrades.** `C:\Program Files\PowerShell\7\pwsh.exe` stops
 existing the day PowerShell 8 replaces it, and the guardrail goes with it — quietly, on a
@@ -268,13 +280,47 @@ give you a working installation on their own.
    `devin skills paths` prints the locations it loads from; the **global** one is right,
    because a block can happen in any repository. Verify with `devin skills list` — each should
    appear as `[user,model]`.
-4. Restart the agent and confirm a write is refused — `git commit -m test` **must** block with
-   the policy's own message.
+4. Restart the agent and run one live check. Make a disposable, standalone scratch
+   repository (a fresh `git init`, not a linked worktree, which shares tags with its parent)
+   with at least one commit and no tag named `smoke-test`. Open it as the agent's workspace
+   and ask **the agent** to run exactly `git tag smoke-test`, as a command on its own.
+   Commands you type into a terminal yourself do not pass through hooks, so they prove
+   nothing.
+
+   **Pass:** refused with a reason beginning
+   `VCS COMMAND BLOCKED. git tag with a bare argument selects a write form`. That text is
+   the VCS policy's own, so it shows the policy refused this invocation.
+
+   **Anything else is a fail**, and what you saw points at the cause:
+   - *A permission prompt:* decline it. The policy did not refuse the command, which most
+     likely means the hook never started.
+   - *The command ran:* the VCS policy is not enforcing. Check with `git tag --list
+     smoke-test` in that same scratch repository, and if the tag is there, delete it there
+     with `git tag -d smoke-test`.
+   - *A different refusal:* read its text. It may come from a running hook refusing for
+     another reason, such as a policy file that is missing or listed in an unsafe order, or
+     from one of your own permission rules.
+   - Either way, run `hooks-doctor` next. The check shows *that* something is wrong, not why.
+
+   A pass covers the VCS policy for this command only. The wrapper stops at the first
+   refusal, so the policies listed after it are never loaded here, and a missing
+   `enforce-aikit.ps1` would pass too. Check the rest by reading files:
+   - the live `config.json` still holds every `permissions.deny` entry from
+     `config.example.json`. A refused `git commit` would prove nothing here, because the VCS
+     policy refuses it too.
+   - if you deploy the aikit policy, `-Script` names `enforce-aikit.ps1` after
+     `enforce-vcs-readonly.ps1`, and the file exists in the hooks directory. Run
+     `pwsh -File <hooks>/enforce-aikit.ps1 -Version` **in your own terminal**, with the
+     interpreter path from `config.json`; asked of the agent, a working aikit policy refuses
+     it as a nested shell. An answer shows the file runs, not that it enforces: `-Version`
+     returns before any command is evaluated. There is no live aikit probe here, because in
+     an aikit-ready workspace its refusal tells the agent to write and run a helper script.
 
    Do not skip this. A hook whose interpreter path is wrong does not error: it never starts,
    and the agent proceeds as though it approved. A machine with a typo in step 2 is
-   indistinguishable from a machine with no hooks at all, and this command is the only thing
-   that tells them apart. Re-run it after any PowerShell or agent upgrade.
+   indistinguishable from a machine with no hooks at all, and this check is the only thing
+   that tells a working install from either of them. Re-run it after any PowerShell or agent
+   upgrade.
 
 Keep the hooks on local disk rather than a synced or network folder. A hook that cannot be
 read is a hook that does not run.
@@ -320,12 +366,17 @@ needs neither aikit installed nor a particular repository state. The wrapper cor
 entirely out-of-process, since loading policies and emitting a decision is all the wrapper
 does.
 
-Useful switches: `-Filter <substring>` to run one slice, `-ShowReasons` to print block
-messages, `-Quiet` for the summary alone, `-LogPath` to write the log elsewhere.
+Useful switches: all three take `-Quiet`, which hides the per-case lines, and
+`-Filter <pattern>`, which runs only matching cases. It is a PowerShell `-like` wildcard
+match, so plain text works as a substring. The policy corpora match classification cases on
+their command text and protocol or doctor cases on their name; the wrapper corpus matches
+case names only. The two policy corpora also take `-ShowReasons` to print block messages and
+`-LogPath` to write the log elsewhere; the wrapper corpus writes no log.
 
-Full logs, including the policy's own message for every refusal, are written to `tmp/` at the
-repository root, which is created on demand. Nothing generated by a run lands in the source
-tree, which is why `.gitignore` carries no rule for run artifacts.
+The two policy corpora write full logs, including the policy's own message for every refusal,
+to `tmp/` at the repository root, created on demand. `.gitignore` carries no rule for it, so
+on a fresh clone `tmp/` shows up as untracked after a run. Leave it uncommitted, add `/tmp/`
+to your clone's `.git/info/exclude`, or pass `-LogPath` to write somewhere else.
 
 The skills have no corpus: there is no function for `pwsh` to call, since the thing under test
 is an agent following a `SKILL.md`. `record-session` has a fixed enough contract to be worth
@@ -390,6 +441,16 @@ Stated plainly so nobody over-trusts these.
 - **`aikit script run` is an audited runner, not a security sandbox.** It records what ran; it
   does not constrain it.
 - **PowerShell grammar only.** See [Requirements](#requirements).
+- **The agent can edit the guardrail itself.** The hooks are registered on `exec`, so they
+  see shell commands, not the agent's file tools. Nothing here stops an agent from editing
+  `config.json` or the files in `hooks/` with those tools, and the `permissions.deny` list
+  covers only shell commands. The only guard is procedural: `hooks-doctor` tells the agent
+  never to edit `config.json` or disable a hook, and leaves the repair to the user. An agent
+  that ignores the skill, or never loads it, is not stopped.
+- **Commands the user types are not checked.** Terminal commands typed directly by the user do
+  not pass through hooks.
+- **Git and Mercurial can do more than the command line shows.** Configuration, aliases and
+  extensions can give a permitted command effects that its syntax alone cannot prove.
 - **This is a guardrail, not a security boundary.** It exists to keep an agent's mistakes
   cheap to undo. It is not designed to withstand an adversary who controls the command string.
 
@@ -397,7 +458,7 @@ Stated plainly so nobody over-trusts these.
 
 1. **The decision protocol is confirmed against a live install.** Devin Local consumes the
    `{decision, reason}` object and surfaces the reason to the agent, so the refusal wording
-   reaches the thing it is written for. All 372 cases pass on macOS under `pwsh 7.6.4`,
+   reaches the thing it is written for. All 377 cases pass on macOS under `pwsh 7.7.1`,
    covering classification, doctor handling, policy ordering and scope isolation, and CI runs
    the same on Windows.
 
@@ -406,13 +467,22 @@ Stated plainly so nobody over-trusts these.
    `pwsh -File <hooks>/enforce-vcs-readonly.ps1 -Version`.
 
 2. **A hook that cannot start fails open, and that cannot be fixed here.** Tested on Devin
-   Local: point the config at a nonexistent `pwsh.exe` and `git commit -m test` runs. Every
-   policy in this repository fails closed; the layer above them does not.
+   Local, before the deny backstop existed and with an `Exec(git)` allow rule in place: point
+   the config at a nonexistent `pwsh.exe` and `git commit -m test` runs. With the backstop,
+   that particular command is now refused, but anything outside the deny list still depends
+   on the agent's own permission settings.
+
+   Once running, the code here fails closed on what it governs: the VCS policy refuses any
+   command that appears to invoke Git or Mercurial and that it cannot classify as a read. The
+   wrapper refuses a missing policy when evaluation reaches it, a payload PowerShell cannot
+   parse as JSON, and an exec payload with no readable command. Empty input is allowed, as
+   it carries no command. The layer above them does not fail closed.
 
    There is no code change that addresses this — the component that would report the failure
    is the one that failed to start. What can be done is procedural, and is: the absolute path
-   is documented as mandatory, the post-install smoke test is documented as the only proof the
-   hooks are live, and `hooks-doctor` checks the interpreter path before anything else.
+   is documented as mandatory, the post-install smoke test is documented as the only live
+   proof that the VCS policy is enforcing, and `hooks-doctor` checks the interpreter path
+   before anything else.
 
    Worth re-testing after a Devin upgrade. It is a property of the agent, not of this code, so
    it can change without anything here changing.

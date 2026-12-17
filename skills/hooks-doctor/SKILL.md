@@ -52,7 +52,8 @@ extract:
 A hook whose interpreter cannot be found does not fail loudly. It never starts, and the agent
 treats a hook that did not start as approval — verified against Devin Local. So a wrong
 interpreter path does not produce the refusals this skill is usually called about; it produces
-**no refusals at all**, which looks exactly like a machine with no hooks configured.
+**no refusals from the policy** (the deny backstop may still refuse a few commands), which
+looks exactly like a machine with no hooks configured.
 
 That makes it the failure that hides every other one, and the reason to check it first:
 
@@ -64,15 +65,34 @@ That makes it the failure that hides every other one, and the reason to check it
 
 If you were called because *nothing is being blocked*, this is almost certainly why.
 
-Two ways to confirm it rather than infer it:
+To confirm it rather than infer it, read the agent's log. On macOS and Linux it is under
+`~/.local/share/devin/cli/logs/`. Search for `Effects evaluator failed`. In the live test
+recorded in this repository, that line came with hook exit code 127, the code for an
+interpreter that was not found, followed by `auto-decided Some(Allow)`, which appeared
+because that config's permission rules allowed the command. That line on its own only says
+the hook errored without blocking; the exit code is what points at the interpreter. A
+refusal whose text comes from a policy or the wrapper is different evidence: the hook ran,
+so diagnose from that text instead. A refusal from the deny list carries neither and shows
+nothing about the hook. The file check above is the direct proof: if the interpreter path
+does not exist, that is the fault.
 
-- **The agent's log.** On macOS and Linux, `~/.local/share/devin/cli/logs/`. Search for
-  `Effects evaluator failed` — that line, together with `auto-decided Some(Allow)`, is the
-  signature of a hook that never ran. Exit code 127 means the interpreter was not found.
-- **A `permissions.deny` backstop.** Check whether `config.json` still has one. Permission
-  rules are evaluated independently of hooks, so a deny list is what refuses the worst writes
-  when the hook is absent. If someone has removed it, say so — on a machine whose hook is not
-  running, it is the only thing left.
+Separately, check that the live `config.json` still holds every `permissions.deny` entry
+from `config.example.json`, alongside any local rules. This does not confirm a launch
+failure, since the deny list applies whether or not the hook runs. But permission rules are
+evaluated independently of hooks, so on a machine whose hook is not running it is what still
+refuses the worst writes. If entries are missing, say which.
+
+Do not run a smoke test from this skill. A refusal can end your turn before the report in
+Step 5 is written. Once the user has the report, suggest the live check as a separate
+request. In a disposable, standalone scratch repository (not a linked worktree) with at
+least one commit and no `smoke-test` tag, the agent runs exactly `git tag smoke-test` on its
+own. It passes only if refused with a reason beginning
+`VCS COMMAND BLOCKED. git tag with a bare argument selects a write form`. A permission prompt
+means the policy did not refuse it: the user declines it. A different refusal may come from
+a running hook refusing for another reason or from one of the user's own permission rules,
+so diagnose it from its text. If the command ran and created the tag, the user deletes it
+in that same scratch repository. A pass covers the VCS policy for that command only.
+Installation step 4 of the project README has the details.
 
 ## Step 3 — check the rest
 
@@ -93,16 +113,16 @@ suppresses every symptom the rest of this list looks for.)
 
 ## Step 4 — report the versions
 
-If exec is working, each file reports itself:
+Read the `$script:PolicyVersion` / `$script:ToolVersion` line near the top of each file. Do
+not run `pwsh -File <hooks>/<file> -Version` yourself: a working aikit policy refuses a
+`pwsh` call from the agent as a nested shell. The user can run that check from their own
+terminal, with the interpreter path from `config.json`:
 
 ```
 pwsh -File <hooks>/enforce-vcs-readonly.ps1 -Version
 pwsh -File <hooks>/enforce-aikit.ps1 -Version
 pwsh -File <hooks>/devin-wrapper.ps1 -Version
 ```
-
-If exec is blocked, read the `$script:PolicyVersion` / `$script:ToolVersion` line near the top
-of each file instead.
 
 Report all three. They are versioned separately because they deploy separately, so a mismatch
 is meaningful — it usually means a partial copy, where one file was updated and the others

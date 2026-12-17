@@ -154,7 +154,7 @@ The structured conventions, included **only when they apply and can be counted**
 | --- | --- |
 | `blocks=<n>(vcs:<n>,aikit:<n>)` | how many hook refusals the session encountered, split by policy |
 | `recover=<n>(@skill-name)` | recoveries made through a recovery skill, naming which |
-| `tools=<comma list>` | MCP servers and tools used, e.g. `tools=TPLogMCP,aikit` |
+| `tools=<comma list>` | MCP servers and tools used, e.g. `tools=LogMCP,aikit` |
 
 Use `blocks=?` (or `recover=?`, `tools=?`) when the fact applies but you cannot state the
 count confidently. A question mark is a usable data point; an invented number is not.

@@ -41,7 +41,7 @@ Some prose that must survive untouched.
 
 | When | Session | Model | Status | Notes | Disposition |
 | --- | --- | --- | --- | --- | --- |
-| 2026-08-01 09:14 | Jira-Analysis | claude-opus-5 | complete | tools=TPLogMCP. Traced the retry path. | keep |
+| 2026-08-01 09:14 | Jira-Analysis | claude-opus-5 | complete | tools=LogMCP. Traced the retry path. | keep |
 | 2026-08-02 16:40 | Jira-Implementation | claude-opus-5 | partial | blocks=2(vcs:2,aikit:0) Stopped at the commit. | |
 
 ## Other section
