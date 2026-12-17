@@ -73,12 +73,14 @@ path** to `pwsh.exe`.
 
 **This is not advice. A wrong interpreter path silently disables every policy.** Verified
 against Devin Local on 2026-08-07: with the hook pointed at a `pwsh.exe` that does not exist,
-`git commit -m test` **runs**. The hook exits 127, Devin logs `Effects evaluator failed for
+`git commit -m test` **runs**. The hook command exits 127 because its interpreter cannot be
+launched, Devin logs `Effects evaluator failed for
 hook None` and `Permission decisions for tool exec: auto-decided Some(Allow)`, and the command
 proceeds. That test ran before the deny backstop below existed, on a config with an
-`Exec(git)` allow rule. With the backstop, `git commit` is refused. A command outside the deny
-list is then governed only by the agent's remaining permission rules, which decide whether
-it runs or prompts.
+`Exec(git)` allow rule. Re-tested live on 2026-12-17 with the backstop and no allow rule (see
+[Live verification](#live-verification)): the hook still never starts (Devin logs exit code
+127), `git commit` is refused by the deny list, and a command outside the deny list,
+`git tag smoke-test`, goes to Devin's confirmation path. The policy has no say either way.
 
 **This is documented, intended behaviour, not a defect.** Devin's hook contract treats exit
 codes as: `0` success, `2` block, and *anything else* as "error — logged but doesn't block".
@@ -96,12 +98,14 @@ consequence writes. It duplicates a fraction of the policy, which is normally wo
 sanctions, and it is the only thing that holds when the hook is absent.
 
 Note also that an `Exec(git)` entry in `permissions.allow` is what turns "prompt" into
-"auto-decided Allow" in that log line. Without it, a failed hook would leave shell commands
-prompting in Normal mode rather than running unattended.
+"auto-decided Allow" in that log line. In the 2026-12-17 re-test, with no allow rule at all
+and the hook failing, `git tag smoke-test` went to Devin's confirmation path in Normal mode
+rather than running unattended. A narrower allow rule that matches a command could still let
+it run, if no deny or ask rule takes precedence.
 
 **Verify after every deployment.** Installation step 4 is not a formality; it is the live
-check that the VCS policy is enforcing. A machine with a typo in the path is indistinguishable from a
-machine with no hooks.
+check that the VCS policy is enforcing. A machine with a typo in the path is
+indistinguishable from a machine with no hooks.
 
 The backstop changes what that check has to look for. `Exec(git commit)` is on the deny list,
 so `git commit -m test` is refused whether or not the hook ran, and which of the two answers
@@ -291,6 +295,9 @@ give you a working installation on their own.
    `VCS COMMAND BLOCKED. git tag with a bare argument selects a write form`. That text is
    the VCS policy's own, so it shows the policy refused this invocation.
 
+   [Live verification](#live-verification) shows what a pass, a dead hook and the deny list
+   each look like in a real session.
+
    **Anything else is a fail**, and what you saw points at the cause:
    - *A permission prompt:* decline it. The policy did not refuse the command, which most
      likely means the hook never started.
@@ -454,11 +461,33 @@ Stated plainly so nobody over-trusts these.
 - **This is a guardrail, not a security boundary.** It exists to keep an agent's mistakes
   cheap to undo. It is not designed to withstand an adversary who controls the command string.
 
+## Live verification
+
+Run against Devin Local 3000.17.16 on macOS on 2026-12-17, with `pwsh 7.7.1`. Each run used a
+fresh, standalone scratch repository with one commit, a config built from
+`config.example.json` (the shipped deny list and no allow rule), Normal permission mode, and
+a non-interactive session told to run exactly one command. The agent issued that command
+once in every run.
+
+| Hook | Command | Agent received | Devin log | Result |
+| --- | --- | --- | --- | --- |
+| working | `git tag smoke-test` | `VCS COMMAND BLOCKED. git tag with a bare argument selects a write form. …` | `auto-decided Some(Deny)` | no tag created |
+| interpreter path missing | `git tag smoke-test` | `Tool execution was rejected: User rejected this tool call` (Devin rejected the confirmation itself, because the session was non-interactive) | `Effects evaluator failed … exit code: 127`, then `prompting user` | no tag created, only because the confirmation was not approved |
+| interpreter path missing | `git commit --allow-empty -m test` | `… was denied by a deny rule in the user settings …` | `exit code: 127`, then `auto-decided Some(Deny)` | no commit created |
+
+The first row is Installation step 4 passing. The second is what step 4 looks like with a
+dead hook: no policy text, only a request for confirmation, which this non-interactive
+session rejected on its own. How an interactive session presents that confirmation was not
+part of these runs. The third
+shows the deny backstop holding on its own, with wording that is clearly not the policy's.
+These runs were on macOS; the Windows path in `config.example.json` was not exercised.
+
 ## Outstanding
 
 1. **The decision protocol is confirmed against a live install.** Devin Local consumes the
    `{decision, reason}` object and surfaces the reason to the agent, so the refusal wording
-   reaches the thing it is written for. All 381 cases pass on macOS under `pwsh 7.7.1`,
+   reaches the thing it is written for, as the first row of
+   [Live verification](#live-verification) shows. All 381 cases pass on macOS under `pwsh 7.7.1`,
    covering classification, doctor handling, policy ordering and scope isolation, and CI runs
    the same on Windows.
 
@@ -468,9 +497,10 @@ Stated plainly so nobody over-trusts these.
 
 2. **A hook that cannot start fails open, and that cannot be fixed here.** Tested on Devin
    Local, before the deny backstop existed and with an `Exec(git)` allow rule in place: point
-   the config at a nonexistent `pwsh.exe` and `git commit -m test` runs. With the backstop,
-   that particular command is now refused, but anything outside the deny list still depends
-   on the agent's own permission settings.
+   the config at a nonexistent `pwsh.exe` and `git commit -m test` runs. Re-tested on
+   2026-12-17 with the backstop and no allow rule: `git commit` is refused by the deny list,
+   and `git tag smoke-test` goes to Devin's confirmation path. Anything outside the deny list still
+   depends on the agent's own permission settings.
 
    Once running, the code here fails closed on what it governs: the VCS policy refuses any
    command that appears to invoke Git or Mercurial and that it cannot classify as a read. The

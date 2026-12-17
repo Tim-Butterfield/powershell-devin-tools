@@ -110,15 +110,19 @@ reported from a real session)
 **7. A hook that cannot start fails open** (the agent, not this code; `8877c90`, `d42dd06`)
 - *Trigger:* the configured `pwsh.exe` path does not exist.
 - *Impact:* every policy is silently disabled. In the live test, run before the deny backstop
-  existed and with an `Exec(git)` allow rule in place, `git commit -m test` ran. Details in
-  [Know this before relying on it](#know-this-before-relying-on-it).
+  existed and with an `Exec(git)` allow rule in place, `git commit -m test` ran. Re-tested on
+  2026-12-17 with the backstop and no allow rule: `git commit` was refused by the deny list,
+  and `git tag smoke-test` went to Devin's confirmation path. Details in
+  [Know this before relying on it](#know-this-before-relying-on-it) and README
+  [Live verification](README.md#live-verification).
 - *Fix:* none is possible in code, because the component that would report the failure is the
   one that did not start. Mitigations: the absolute path is documented as mandatory, a
   narrowing-only `permissions.deny` backstop ships in `config.example.json`, `hooks-doctor`
   checks the interpreter path first, and README Installation step 4 is a smoke test that
   shows whether the policy is actually enforcing.
 - *Regression:* none automated. The corpora start a working `pwsh`, so they cannot reproduce
-  it; the smoke test is the check, and it is live and manual.
+  it; the smoke test is the check, and it is live and manual. It was run live, working and
+  with the hook dead, on 2026-12-17.
 - *Still open:* a pinned path stops existing when an upgrade removes or relocates that
   `pwsh.exe`, as moving to a new major version does. The deny list matches command prefixes,
   so it covers only a few writes and also refuses some reads, such as `git stash list`. And
@@ -145,10 +149,13 @@ before this entry's commit)
 ## Know this before relying on it
 
 **A hook that cannot start does not block.** Tested against Devin Local: with the configured
-`pwsh.exe` path pointing at a file that does not exist, the hook exits 127, the agent logs
+`pwsh.exe` path pointing at a file that does not exist, the hook command exits 127 because
+its interpreter cannot be launched, the agent logs
 `Effects evaluator failed` and, because that test config had an `Exec(git)` allow rule,
-auto-decides Allow, and a command the policy would have refused runs. Without a matching
-allow rule the command may prompt instead; either way the policy has no say.
+auto-decides Allow, and a command the policy would have refused runs. A re-test on
+2026-12-17 with no allow rule found the deny list refusing `git commit` and
+`git tag smoke-test`, which the deny list does not cover, going to Devin's confirmation path
+instead; either way the policy has no say.
 
 This is the documented contract, not a defect. Devin treats hook exit codes as `0` success,
 `2` block, and anything else as "error — logged but doesn't block". So **these policies cannot

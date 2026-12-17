@@ -66,10 +66,11 @@ That makes it the failure that hides every other one, and the reason to check it
 If you were called because *nothing is being blocked*, this is almost certainly why.
 
 To confirm it rather than infer it, read the agent's log. On macOS and Linux it is under
-`~/.local/share/devin/cli/logs/`. Search for `Effects evaluator failed`. In the live test
-recorded in this repository, that line came with hook exit code 127, the code for an
-interpreter that was not found, followed by `auto-decided Some(Allow)`, which appeared
-because that config's permission rules allowed the command. That line on its own only says
+`~/.local/share/devin/cli/logs/`. Search for `Effects evaluator failed`. In the live tests
+recorded in this repository, that line came with exit code 127 for the hook command, the code
+for an interpreter that could not be launched. What followed depended on the permission rules: an allow rule
+gave `auto-decided Some(Allow)`, a deny rule `auto-decided Some(Deny)`, and neither
+`prompting user`. That line on its own only says
 the hook errored without blocking; the exit code is what points at the interpreter. A
 refusal whose text comes from a policy or the wrapper is different evidence: the hook ran,
 so diagnose from that text instead. A refusal from the deny list carries neither and shows
