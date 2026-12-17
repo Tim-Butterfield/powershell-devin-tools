@@ -130,7 +130,7 @@ hooks/
 tests/
   test-enforce-vcs-readonly.ps1        257-case corpus for the vcs policy
   test-enforce-aikit.ps1               99-case corpus for the aikit policy
-  test-devin-wrapper.ps1               21-case corpus for the wrapper
+  test-devin-wrapper.ps1               25-case corpus for the wrapper
   record-session-manual-checklist.md   cases for record-session, run by hand
 skills/
   aikit-continue/SKILL.md              resume after a compound-command refusal
@@ -351,7 +351,7 @@ Local expects a `{decision, reason}` object on stdout, so it still needs the wra
 
 ## Testing
 
-Three corpora, 377 cases, about half a minute all together:
+Three corpora, 381 cases, about half a minute all together:
 
 ```
 pwsh -NoProfile -File tests/test-enforce-vcs-readonly.ps1
@@ -458,7 +458,7 @@ Stated plainly so nobody over-trusts these.
 
 1. **The decision protocol is confirmed against a live install.** Devin Local consumes the
    `{decision, reason}` object and surfaces the reason to the agent, so the refusal wording
-   reaches the thing it is written for. All 377 cases pass on macOS under `pwsh 7.7.1`,
+   reaches the thing it is written for. All 381 cases pass on macOS under `pwsh 7.7.1`,
    covering classification, doctor handling, policy ordering and scope isolation, and CI runs
    the same on Windows.
 
@@ -475,8 +475,9 @@ Stated plainly so nobody over-trusts these.
    Once running, the code here fails closed on what it governs: the VCS policy refuses any
    command that appears to invoke Git or Mercurial and that it cannot classify as a read. The
    wrapper refuses a missing policy when evaluation reaches it, a payload PowerShell cannot
-   parse as JSON, and an exec payload with no readable command. Empty input is allowed, as
-   it carries no command. The layer above them does not fail closed.
+   parse as JSON, an exec payload with no readable command, and any error it did not
+   anticipate. Empty input is allowed, as it carries no command. The layer above them does
+   not fail closed.
 
    There is no code change that addresses this — the component that would report the failure
    is the one that failed to start. What can be done is procedural, and is: the absolute path

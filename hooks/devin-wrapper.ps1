@@ -27,7 +27,7 @@ Nothing on standard output when the command is allowed. A blocked command emits 
 .NOTES
 Exit code 0 allows the command; exit code 2 blocks it.
 
-This wrapper fails closed. A policy that is missing, unreadable, or throws while loading blocks the command instead of permitting it. The earlier behaviour was to exit 0, which silently permitted everything a renamed or lost policy governed. The cost of failing closed is that a bad path in config.json blocks every command until it is corrected; that is deliberate, because the alternative is a guardrail that disappears without a signal.
+This wrapper fails closed. A policy that is missing, unreadable, or throws while loading blocks the command instead of permitting it, and so does any other error the wrapper did not anticipate. The earlier behaviour was to exit 0, which silently permitted everything a renamed or lost policy governed. The cost of failing closed is that a bad path in config.json blocks every command until it is corrected; that is deliberate, because the alternative is a guardrail that disappears without a signal.
 
 Requires PowerShell 7. Register the hook with an absolute path to pwsh.exe: pwsh is not present by default on Windows, and a hook whose interpreter cannot be found does not run.
 #>
@@ -44,9 +44,21 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# Last line of defence. Under StrictMode with Stop, an error nothing catches ends the script
+# with exit code 1, and the agent treats any exit code other than 0 and 2 as "logged but
+# doesn't block". A JSON payload of `null` did exactly that. A trap covers the whole script
+# scope, so an unforeseen error refuses the command instead of silently permitting it. It is
+# self-contained on purpose: it must work even if the error happens before any function below
+# has been defined.
+trap {
+    $trapReason = "A policy hook failed unexpectedly, so the command was refused rather than permitted unchecked: $($_.Exception.Message) Do not bypass the hook; report this hook failure to the user."
+    [Console]::Out.WriteLine((@{ decision = 'block'; reason = $trapReason } | ConvertTo-Json -Compress))
+    exit 2
+}
+
 # Deployed by being copied, so the file has to be able to say what it is. -Version needs its
 # own parameter set because -Script is mandatory for a real run.
-$script:ToolVersion = '1.0.0'
+$script:ToolVersion = '1.0.1'
 
 if ($PSCmdlet.ParameterSetName -eq 'Version') {
     Write-Output "devin-wrapper.ps1 $script:ToolVersion"
@@ -91,9 +103,18 @@ $raw = [Console]::In.ReadToEnd()
 if ([string]::IsNullOrWhiteSpace($raw)) { exit 0 }
 
 try {
-    $payload = $raw | ConvertFrom-Json
+    # -NoEnumerate keeps a top-level array as an array. Without it, ConvertFrom-Json unwraps a
+    # one-element array into the object inside, so `[{...}]` would be read as a payload.
+    $payload = ConvertFrom-Json -InputObject $raw -NoEnumerate
 } catch {
     Write-BlockDecision "A policy hook could not parse its input, so the command was refused rather than permitted unchecked. Do not bypass the hook; report this hook failure to the user."
+}
+
+# A payload is a JSON object. Valid JSON that is anything else (`null`, a number, a string, a
+# boolean, an array of any length) carries no command, so it is refused here. `null` in
+# particular has no PSObject to inspect and used to crash the script.
+if ($payload -isnot [System.Management.Automation.PSCustomObject]) {
+    Write-BlockDecision "The hook payload carried no readable command, so the command was refused rather than permitted unchecked. This usually means the agent's hook payload format changed. Ask the user to check the hook against the agent's current protocol."
 }
 
 # Cascade payloads carry no tool_name; only skip when a tool_name is present and is

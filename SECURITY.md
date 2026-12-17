@@ -124,6 +124,24 @@ reported from a real session)
   so it covers only a few writes and also refuses some reads, such as `git stash list`. And
   the behaviour belongs to the agent, so it can change with an agent upgrade.
 
+**8. A JSON `null` payload crashed the wrapper open** (`devin-wrapper.ps1`, found in review
+before this entry's commit)
+- *Trigger:* a hook payload of the literal JSON `null`. It parses, so the parse check passed
+  it, and the next line read a property of `$null`, which StrictMode turns into an error.
+- *Impact:* nothing caught that error, so the wrapper exited 1, and the agent treats any exit
+  code other than 0 and 2 as "logged but doesn't block". No refusal was written. Nothing
+  here shows the agent ever sends such a payload, so this is hardening, not a known bypass.
+  The same review found that a one-element JSON array was unwrapped and read as the object
+  inside it.
+- *Fix:* any payload that is not a JSON object is refused as carrying no readable command,
+  and a self-contained script-level `trap` turns any other unforeseen error into a refusal
+  instead of exit 1. The wrapper corpus also stopped accepting a bare exit 2 with no decision
+  object as a refusal.
+- *Regression:* `a JSON null payload fails closed`, the number and array payload cases, and
+  `a one-element array is not unwrapped into a payload`, in `tests/test-devin-wrapper.ps1`.
+- *Still open:* the `trap` cannot cover errors before the script runs, such as PowerShell
+  failing to bind the wrapper's own parameters.
+
 ## Know this before relying on it
 
 **A hook that cannot start does not block.** Tested against Devin Local: with the configured

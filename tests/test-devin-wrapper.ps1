@@ -144,6 +144,24 @@ $cases = @(
         -ExpectMatch 'refused rather than permitted' `
         -Note 'a payload that cannot be read is not evidence the command is safe'
 
+    New-WrapperCase 'a JSON null payload fails closed' `
+        'null' 'block' `
+        -ExpectMatch 'no readable command' `
+        -Note 'previously an uncaught StrictMode error: exit 1, which the agent logs without blocking, leaving only its permission rules'
+
+    New-WrapperCase 'a JSON number payload fails closed' `
+        '42' 'block' `
+        -ExpectMatch 'no readable command'
+
+    New-WrapperCase 'a JSON array payload fails closed' `
+        '[1,2]' 'block' `
+        -ExpectMatch 'no readable command'
+
+    New-WrapperCase 'a one-element array is not unwrapped into a payload' `
+        '[{"tool_name":"read_file","tool_input":{"command":"git commit -m x"}}]' 'block' `
+        -ExpectMatch 'no readable command' `
+        -Note 'ConvertFrom-Json unwraps a one-element array by default, which made this an allowed non-exec call'
+
     New-WrapperCase 'missing policy fails closed' `
         '{"tool_name":"exec","tool_input":{"command":"npm install"}}' 'block' `
         -Policies 'enforce-aikit.ps1,does-not-exist.ps1' `
@@ -253,9 +271,16 @@ foreach ($case in $cases) {
         # Devin reads. An exit code alone would be invisible to it.
         $decision = $null
         try {
-            $decision = ([string]$standardOutput).Trim() | ConvertFrom-Json
+            $decision = ConvertFrom-Json -InputObject ([string]$standardOutput).Trim() -NoEnumerate
         } catch {
             $problems.Add('stdout was not valid JSON')
+        }
+        # Anything but a JSON object is not a decision: empty stdout parses to nothing rather
+        # than throwing, a scalar such as `false` has no fields to check, and -NoEnumerate keeps
+        # a one-element array from being unwrapped into the object inside it.
+        if ($problems.Count -eq 0 -and $decision -isnot [System.Management.Automation.PSCustomObject]) {
+            $problems.Add('stdout carried no decision object')
+            $decision = $null
         }
         if ($decision) {
             if (-not $decision.PSObject.Properties['decision'] -or [string]$decision.decision -ne 'block') {

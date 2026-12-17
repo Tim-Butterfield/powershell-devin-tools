@@ -124,9 +124,13 @@ pwsh -File <hooks>/enforce-aikit.ps1 -Version
 pwsh -File <hooks>/devin-wrapper.ps1 -Version
 ```
 
-Report all three. They are versioned separately because they deploy separately, so a mismatch
-is meaningful — it usually means a partial copy, where one file was updated and the others
-were not.
+Report the version of each file the configuration uses: `devin-wrapper.ps1` and each policy
+named in `-Script`, so two files for a single-policy install and three with both. The
+files are versioned separately because they deploy separately, so their numbers are not
+expected to match each other. Compare each one with the same file in the copy it was deployed
+from, if the user can point you to it. A file older than its source usually means a partial
+copy, where one file was updated and the others were not. If no source is available, report
+the versions without judging them.
 
 ## Step 5 — say what to fix, and stop
 
@@ -139,7 +143,11 @@ the repair is the user's decision.
 
 ## If nothing is wrong
 
-Say so, and point back. If all three files are present, in the right order, with a resolvable
-PowerShell 7 path and matching versions, then the refusal you are looking at was a real policy
-decision about the command. Follow the alternative its message names — the `vcs-continue` and
-`aikit-continue` skills cover those in more depth, if this machine has them installed.
+Say so, and point back. If every configured file is present, in the right order, with a
+resolvable PowerShell 7 path and no file older than its source, then look at the refusal's
+text to see which control answered. A refusal beginning `VCS COMMAND BLOCKED` or
+`Blocked compound terminal command`, or one that tells you to use aikit, was a real policy
+decision about the command. Follow the alternative its message names — the `vcs-continue`
+and `aikit-continue` skills cover those in more depth, if this machine has them installed.
+A refusal with neither policy's text may come from the agent's own permission rules, such as
+the `permissions.deny` list, which this skill does not diagnose.
